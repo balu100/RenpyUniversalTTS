@@ -22,7 +22,7 @@ Check the **complete** endpoint and its published port:
 | --- | --- |
 | Kokoro / VibeVoice / Qwen / custom | `http://127.0.0.1:8880/v1/audio/speech` |
 | Chatterbox legacy PCM setup | `http://127.0.0.1:8880/tts` |
-| Breeze | `http://127.0.0.1:7860/v1/audio/speech` |
+| Breeze | `http://127.0.0.1:8080/v1/audio/speech` |
 
 Stock Chatterbox commonly publishes port 8004. Follow its actual Compose file.
 Run one server per port. A model still downloading/loading is not yet ready.
@@ -68,7 +68,7 @@ Speaker names must match what the game displays. Unmatched speakers use the
 default. Voice IDs must exist on the server:
 
 - Qwen: server `voices.json` IDs, not the reference filename.
-- Breeze: saved profile IDs from its UI / `/v1/audio/voices`.
+- Breeze: saved IDs from Voice Library or `/v1/voices`; no `clone:` prefix.
 - Chatterbox clone: filename in server `reference_audio/`.
 - Chatterbox predefined: filename in server `voices/`.
 - VibeVoice/Kokoro: installed voice IDs.
@@ -103,7 +103,7 @@ There is no audio-cache MISS/HIT workflow in this version.
 ## Test PCM Outside the Game
 
 Use a known registered voice from your server. This example is VibeVoice;
-Qwen should omit `stream`, and Chatterbox uses a different request body.
+Qwen and Breeze omit `stream`, and Chatterbox uses a different request body.
 
 PowerShell:
 

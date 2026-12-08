@@ -6,14 +6,13 @@
     "type": "openai"
   },
   "openai": {
-    "url": "http://127.0.0.1:7860/v1/audio/speech",
+    "url": "http://127.0.0.1:8080/v1/audio/speech",
     "model": "tts-1",
     "response_format": "pcm",
-    "stream": true,
     "extra_body": {
       "stream_format": "audio",
       "instructions": "A warm, clear narrator with a calm and natural delivery.",
-      "guidance_scale": 4,
+      "cfg_scale": 2.5,
       "seed": 42
     }
   },

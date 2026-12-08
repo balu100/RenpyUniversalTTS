@@ -1,35 +1,40 @@
 # Engine Comparison
 
-Checked on **2026-10-12**. Use the original model and inference project's results
-as the starting reference, even when the HTTP server is a fork. A wrapper does
-not need its own published benchmark before its underlying model can be compared.
-Fork-specific measurements are identified separately below.
+Use original-model evaluations as a quality reference. Hardware and speed
+figures describe the specific inference setup named in each row.
 
 ## Hardware and Memory
 
-The starting GPU capacities are planning recommendations for TTS alone. The
-reference column explains the published evidence behind them; a successful run
-on an 8 GB card establishes a working example, not exactly 8 GB consumed.
+TTS memory usage is not the card size needed to run it alongside a game.
+Some figures below are estimates, some reflect memory reserved by PyTorch,
+and others are whole-GPU readings. The source and measurement type matter.
 
-| Model / Setup | Suggested Starting GPU Capacity | Original Project / Upstream Reference | CPU Option |
-| --- | --- | --- | --- |
-| Kokoro 82M / Kokoro-FastAPI | GPU optional; budget about 4 GB for the documented GPU setup | Upstream measured 3.11 GB short-request and 3.98 GB long-form usage on RTX 4060 Ti | CPU Docker image available |
-| VibeVoice Realtime 0.5B | About 2 GB published footprint; a 4 GB+ GPU leaves more headroom | The upstream wrapper advertises approximately 2 GB VRAM | CPU device option; GPU recommended for responsive playback |
-| Qwen3-TTS 12Hz Base 0.6B | 8 GB NVIDIA starting point | Original faster-qwen3-tts benchmarks CUDA-graph streaming on RTX 4060 (8 GB) | The selected CUDA-graph server route uses a GPU |
-| Qwen3-TTS 12Hz Base 1.7B | 8 GB NVIDIA starting point; allow additional game headroom | The same original project benchmarks 1.7B on RTX 4060 (8 GB) | The selected CUDA-graph server route uses a GPU |
-| Chatterbox Original 500M | 8 GB GPU starting point | Original-project maintainer cites community reports around 6-7 GB, May 2025 | CPU supported by model/server |
-| Chatterbox Turbo 350M / Multilingual | 8 GB starting budget for this server; tune by selected variant | Original project describes Turbo as lower-compute/lower-VRAM than Original; Multilingual is a separate variant | CPU server route available |
-| Breeze TTS 2 official PyTorch | 12 GB eager; 24 GB full fast path | Official inference reports about 7.7 GiB eager and 14.4 GiB with `--fast-all` | Official route requires NVIDIA CUDA |
-| Breeze TTS 2 selected INT8 hybrid server | 8 GB NVIDIA target | Selected server's published target; our local run reserved about 6.2 GB | Selected route requires NVIDIA CUDA |
+| Model / Setup | Published VRAM Reference | What Was Measured or Reported |
+| --- | --- | --- |
+| Breeze TTS 2 (.cpp / GGUF) | ~3 GB Q4_K; ~3.5 GB Q6_K; ~4 GB Q8_0; ~7 GB F16 | [Breeze .cpp estimates](https://github.com/HoppouAI/Breeze-TTS-2.cpp/blob/v0.1.7/docs/models.md#quantizing), not minimum card sizes |
+| Kokoro 82M / Kokoro-FastAPI | 758 MiB reclaimed after short speech; 1656 MiB after long-form | [Upstream CUDA unload test](https://github.com/remsky/Kokoro-FastAPI/blob/master/README.md#model-unload--vram-reclaim) on RTX 4060 Ti; the CPU image uses no VRAM |
+| VibeVoice Realtime 0.5B | ~2 GB | [Upstream CUDA wrapper estimate](https://github.com/marhensa/vibevoice-realtime-openai-api#features) |
+| Qwen3-TTS 12Hz Base 0.6B | 3050-4066 MiB reserved | [Faster Qwen Studio streaming test](https://github.com/hangry-labs/faster-qwen3-tts-studio/blob/main/benchmarks/streaming/DECODER_CONTEXT_RESULTS.md), BF16, RTX 5070 Ti, two decoder context sizes |
+| Qwen3-TTS 12Hz Base 1.7B | 4994-6094 MiB reserved | Same test. These are PyTorch reservation peaks for the local Base checkpoints, not whole-card readings or measurements of our selected fork |
+| Chatterbox Original 500M | ~6-7 GB | [Community reports cited by a maintainer](https://github.com/resemble-ai/chatterbox/issues/44), not a controlled benchmark |
+| Chatterbox Turbo 350M | Lower than Original per the [publisher](https://github.com/resemble-ai/chatterbox#-model-zoo) | NVIDIA's [NVIGI plugin](https://docs.nvidia.com/ace-for-games/chatterbox-tts/getting-started.html#prerequisites) reports ~2.3 GB for TTS alone; that number does not apply to the supplied HTTP server setup |
+| Chatterbox Multilingual V3 | ~3.5 GB allocated by PyTorch for a short clone | [Independent RTX 5080 test](https://vram16.ullu-egg.com/en/models/chatterbox-multilingual/#benchmark-results) with the official Python inference code. Whole-GPU peaks across workloads were 5.3-6.5 GB, including ~1.6 GB for the desktop |
 
-Sources: [Kokoro measurements](https://github.com/remsky/Kokoro-FastAPI#performance--operations),
-[VibeVoice upstream wrapper](https://github.com/marhensa/vibevoice-realtime-openai-api),
-[original faster-qwen3-tts benchmarks](https://github.com/andimarafioti/faster-qwen3-tts#results),
-[NVIDIA RTX 4060 memory specifications](https://www.nvidia.com/en-us/geforce/news/ultimate-guide-to-4060/),
-[original Chatterbox memory discussion](https://github.com/resemble-ai/chatterbox/issues/44),
-[Chatterbox model variants](https://github.com/resemble-ai/chatterbox),
-[official Breeze requirements](https://github.com/breezeblue-ai/breeze-tts#requirements),
-[selected Breeze hybrid server](https://github.com/remominor/breeze-tts-api#requirements).
+The [Kokoro benchmark script](https://github.com/remsky/Kokoro-FastAPI/blob/master/examples/assorted_checks/benchmarks/benchmark_model_unload.py)
+samples the whole GPU with `nvidia-smi`. After the short request it reported
+3.11 GiB loaded, versus 2.37 GiB with the model unloaded. The 758 MiB
+difference is memory released on unload, about 0.74 GiB. The longer workload
+left 3.98 GiB loaded and released about 1.62 GiB. These are differences between
+settled readings, not inference peaks or minimum VRAM requirements: the
+unloaded baseline still includes the host's GPU usage and CUDA context.
+
+Both Qwen Base sizes were [benchmarked by original Faster Qwen](https://github.com/andimarafioti/faster-qwen3-tts#results)
+on an [8 GB RTX 4060](https://www.nvidia.com/en-us/geforce/news/ultimate-guide-to-4060/).
+That establishes a working card, not 8 GB consumed. The README's suggested
+card sizes allow some room for the game but no particular game load was
+tested. For Chatterbox, use the HTTP server's setup requirements rather than
+the Turbo plugin footprint; its [CUDA 12.8 guide](https://github.com/devnen/Chatterbox-TTS-Server/blob/main/README_CUDA128.md#prerequisites)
+recommends 8 GB or more.
 
 For **system RAM**, start with **16 GB for the server plus a game**, or **32 GB**
 for more headroom with larger games, Docker/WSL, and other applications. These
@@ -40,18 +45,21 @@ voices can change a fork's footprint even when its model weights are unchanged.
 
 ## Artificial Analysis Quality
 
-Snapshot checked **2026-10-12**: all-category Provider Voice Open Weights board
-and English Controlled Voice board. Values include published 95% intervals.
+Snapshot checked **2026-12-08**: all-category Provider Voice board and
+English Controlled Voice board. Values include published 95% intervals.
 
 | Underlying Model | Provider Voice Elo | Controlled Voice Elo | Quality Reference |
 | --- | --- | --- | --- |
-| Breeze TTS 2 | 1222 +/-15 | 1017 +/-14 | Upstream model score for the Breeze setup |
-| Kokoro 82M v1.0 | 1064 +/-11 | - | Upstream model score for Kokoro servers |
-| Chatterbox Original | 1026 +/-11 | 933 +/-15 | Upstream Original-model score |
+| Breeze TTS 2 | 1227 +/-12 | 1020 +/-11 | Base-model scores; not GGUF measurements |
+| Kokoro 82M v1.0 | 1058 +/-10 | - | Upstream model score for Kokoro servers |
+| Chatterbox Original | 1022 +/-11 | 939 +/-13 | Upstream Original-model score |
+| Chatterbox Turbo / Multilingual | - | - | Original is a family reference only; see [Turbo listening tests](https://github.com/resemble-ai/chatterbox#evaluation) |
 | VibeVoice Realtime 0.5B | - | - | Official WER/speaker-similarity results below |
 | Qwen3-TTS 12Hz Base 0.6B / 1.7B | - | - | Official WER/speaker-similarity results below |
+| VibeVoice 1.5B (reference only) | 953 +/-14 | - | Different model from Realtime 0.5B |
+| Hosted Qwen3 TTS (reference only) | 930 +/-13 | - | Hosted Arena entry; not either local Base checkpoint |
 
-Sources: [Provider Voice](https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice/open-weights),
+Sources: [Provider Voice](https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice),
 [Controlled Voice](https://artificialanalysis.ai/text-to-speech/leaderboard/controlled-voice).
 
 Elo measures listener preference. Provider Voice uses provider-offered voices;
@@ -60,12 +68,12 @@ of speaker-identity fidelity. Boards are fitted independently: compare within
 a column, not across columns. Scores change over time. Neither measures the
 mod's local latency or memory. [AA methodology](https://artificialanalysis.ai/methodology/text-to-speech).
 
-Scores describe the underlying model, not the HTTP wrapper. Using a fork with
-the same weights is a reasonable way to use those scores as a quality reference.
-Quantization, reference recordings, and sampling settings can affect output.
-A dash means no matching entry on these boards. VibeVoice 1.5B, Qwen-Audio hosted
-models, and Chatterbox Original must not be relabeled as Realtime 0.5B,
-Qwen3-TTS Base, or Chatterbox Turbo.
+Scores describe the evaluated model, not the HTTP wrapper or a quantized
+variant. Quantization, reference recordings, and sampling settings can affect
+output.
+A dash means no matching score is given here. A family reference is the score
+of a named related model, not an estimate of the missing score. In particular,
+the hosted Qwen3 TTS entry is distinct from Qwen-Audio-3.1-TTS-Plus.
 
 ## Other Original-Model Quality Results
 
@@ -97,7 +105,7 @@ ranking. Listen to each original project's demos when selecting a voice.
 | --- | --- | --- |
 | Kokoro preset | Ready-made voice ID | Voice choice; additional clone-tuning is outside this preset |
 | VibeVoice Realtime | Shipped preset or compatible `.pt` file | Ready-made voices; no public cloning workflow in this wrapper |
-| Qwen Base | Reference audio + transcript + server `voices.json` | Depends on selected model and wrapper |
+| Qwen Base | Reference audio + transcript + server `voices.json` | Reference delivery; no written style instruction for Base |
 | Chatterbox | Predefined file or `reference_audio` filename | Original tuning differs from Turbo |
 | Breeze clone | Save reference audio + exact transcript as a server profile | Optional per-character instructions |
 | Breeze design | Describe a voice in text | Voice design and delivery instructions |
@@ -105,8 +113,10 @@ ranking. Listen to each original project's demos when selecting a voice.
 See the engine guides for language support and registration. Cloning support
 alone does not establish reference fidelity. This project has not measured
 comparative cloning fidelity; listen to common samples before choosing.
+See [Emotion and Delivery](../README.md#emotion-and-delivery) for in-game
+controls and current limits.
 Breeze's locally hosted model/outputs have research and non-commercial terms
-separate from the server code. [Model license](https://github.com/remominor/breeze-tts-api/blob/main/MODEL_LICENSE).
+separate from the server code. [Model license](https://huggingface.co/BreezeBlue/Breeze-TTS-2#license-and-responsible-use).
 
 ## Local Speed
 
@@ -117,24 +127,24 @@ Record first-audio delay, generation time, output duration, peak RAM/VRAM,
 hardware, server revision, and concurrent game load. Separate cold and warm runs.
 See [benchmark procedure](DEVELOPMENT.md#benchmark-procedure).
 
-### Breeze Live Check: 2026-10-12
+### Breeze .cpp Benchmarks
 
-One short request per mode on an NVIDIA RTX 4070 Ti (12,282 MiB reported VRAM),
-driver 617.42. The existing server reported an already-loaded hybrid-quantized
-model with its fast path enabled. Test text: "Hello. This is a short streaming test."
-The client ran on Windows; concurrent game load and server revision were not recorded.
+The .cpp project's v0.1.6 Vulkan tests report **1.99x real time at Q8_0** and
+**2.41x at Q4_K** on a 12 GB RTX 3060 with its tensor-core limit unlocked, using
+one stream at `cfg_scale: 1`. Here 2x means two seconds of audio generated per
+second of wall-clock time. These are server throughput results, not in-game
+latency or a promise for every Vulkan device.
+[Published benchmarks](https://github.com/HoppouAI/Breeze-TTS-2.cpp/blob/v0.1.7/docs/performance.md#whats-new-in-v016)
 
-| Mode | First Audio Byte | Full Response | Generated Audio | Client RTF |
-| --- | --- | --- | --- | --- |
-| Saved cloned reference | 409.2 ms | 1877.0 ms | 2.560 s | 0.733 |
-| Text-described voice | 353.8 ms | 2301.6 ms | 2.960 s | 0.778 |
+### Breeze .cpp Local Check
 
-Both responses were HTTP 200, `audio/pcm`, s16le, 24 kHz. These are single-run
-checks, not averaged latency benchmarks or listening-quality evaluations.
-First byte arrival is earlier than audible onset, which also depends on the player.
+On 2026-12-08, the Windows v0.1.7 server with Q8_0 and Vulkan on an RTX 4070 Ti
+returned streamed 24 kHz mono PCM for both presets. A single short test line
+returned its first audio bytes in about 368 ms for voice design and 422 ms for
+a saved clone. These are individual requests, not averaged results, audible
+onset timings, or memory measurements.
 
-After short tests the server reported 3425.7 MB process RSS, 4998 MB allocated
-VRAM and 6184 MB reserved VRAM. Those are reported snapshots, not minimum
-requirements or measured peaks. A separate muted run through the mod's actual
-curl/ffplay pipeline completed with both exit codes 0; game integration still
-needs testing. No personal reference audio is included in the public package.
+A separate muted curl/ffplay run completed with both exit codes zero. With
+the real server and a Ren'Py stub, replacing lines rapidly stopped the old
+playback and finished the latest line; switching self-voicing off stopped
+both processes. Playback in an actual game and audible quality were not tested.

@@ -18,11 +18,12 @@ single script so users do not need to install an extra Python package.
 
 ## Automated Checks
 
-From this project folder in the source checkout (tests are excluded from the user ZIP):
+From the folder containing the `renpyuniversaltts/` project folder (tests are
+excluded from the user ZIP):
 
 ```sh
-python -m unittest discover -s tests -v
-python tools/check_config.py configs/breeze.json
+python -B -m unittest discover -s renpyuniversaltts/tests -v
+python renpyuniversaltts/tools/check_config.py renpyuniversaltts/configs/breeze.json
 ```
 
 The tests execute extracted init blocks in a Ren'Py stub and use the runtime's
@@ -32,10 +33,11 @@ or audio playback is required. See [Compatibility](COMPATIBILITY.md) for limits.
 
 ## Manual Game Checks
 
-For a live first-byte timing check with a registered Breeze voice:
+From the project folder (`renpyuniversaltts/`), check a saved Breeze voice and
+the reference-free preset:
 
 ```sh
-python tools/probe_server.py configs/breeze.json --voice clone:your_saved_id
+python tools/probe_server.py configs/breeze.json --voice your_saved_id
 python tools/probe_server.py configs/breeze_design.json
 ```
 
@@ -66,9 +68,10 @@ generation time, generated audio duration, peak RAM, and peak VRAM.
 
 RTF = generation time / audio duration; below 1 means generation faster than
 playback. First byte timing alone does not measure ffplay/device buffering.
-For the selected Breeze server, its built-in `scripts/benchmark_api.py` and
-`/metrics` can supply server measurements. Use its documented benchmark options.
-[Breeze benchmark procedure](https://github.com/remominor/breeze-tts-api#metrics-and-benchmarking).
+For Breeze, use the probe above or the server's
+[measurement guide](https://github.com/HoppouAI/Breeze-TTS-2.cpp/blob/v0.1.7/docs/performance.md#measuring).
+Upstream Breeze reports audio seconds per wall-clock second (higher is faster),
+the inverse of the client RTF convention used here.
 
 ## Maintain the Comparison
 

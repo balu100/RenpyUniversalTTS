@@ -17,32 +17,30 @@ server installation routes that use it.
 
 ## Engines at a Glance
 
-Published quality references checked **2026-10-12**. GPU capacities below are
-starting budgets for TTS; allow extra memory for the game.
+| Engine / Setup | AA Arena Elo | Reported VRAM Use | GPU to Start With Alongside a Game | Voices | [Emotion From Dialogue Alone](#emotion-and-delivery) |
+| --- | --- | --- | --- | --- | --- |
+| **[Breeze TTS 2 (.cpp / GGUF)](docs/engines/breeze.md)** | **1227** (base model) | **~3 GB Q4_K / ~4 GB Q8_0** (upstream estimate) | **6-8 GB** Vulkan (NVIDIA/AMD/Intel); CPU fallback | Clone or design; English/Mandarin | Not verified; use directions for a specific emotion |
+| **[Kokoro 82M v1.0](docs/engines/kokoro.md)** | **1058** | **0 GB on CPU**; **~0.75 GiB** above the unloaded baseline after a short CUDA request | **CPU** to leave the GPU free | Ready-made voices | Limited; can respond to text cues |
+| **[VibeVoice Realtime 0.5B](docs/engines/vibevoice.md)** | 953 (VibeVoice **1.5B** reference) | **~2 GB** (upstream CUDA wrapper estimate) | **4 GB+** NVIDIA | Ready-made voices; mainly English | Not verified |
+| **[Qwen3-TTS Base 0.6B](docs/engines/qwen.md)** | 930 (hosted Qwen3 TTS reference) | **~3-4 GiB** reserved in a related server | **6-8 GB** NVIDIA; 8 GB tested upstream | Multilingual cloning | Not verified for 0.6B |
+| **[Qwen3-TTS Base 1.7B](docs/engines/qwen.md)** | 930 (same hosted reference) | **~5-6 GiB** reserved in a related server | **8 GB** NVIDIA tested upstream; **12 GB** for more room | Multilingual cloning | Can respond to text cues; inconsistent |
+| **[Chatterbox Original](docs/engines/chatterbox.md)** | **1022** | **~6-7 GB** reported by users | **8 GB** to start, **12 GB** for more room; CPU option | English cloning | Can respond to text cues; inconsistent |
+| **[Chatterbox Turbo](docs/engines/chatterbox.md)** | 1022 (Original reference) | Lower than Original per the publisher; varies by runtime | **8 GB** planning budget for the HTTP server; CPU option | English cloning; lower compute | Not verified; sound tags are a separate feature |
+| **[Chatterbox Multilingual](docs/engines/chatterbox.md)** | 1022 (Original reference) | **~3.5 GB** allocated by PyTorch for a short clone in a V3 test | **8 GB** to start, **12 GB** for more room; CPU option | Multilingual cloning | Wording can cue delivery; reference voice matters |
+| **[Custom OpenAI-compatible](docs/engines/custom.md)** | Depends on the model | Depends on the server | Depends on the server | Bring your own model | Depends on the model |
 
-| Engine / Model | Published Quality Reference | GPU / VRAM to Plan For | What It Offers | Setup |
-| --- | --- | --- | --- | --- |
-| **Breeze TTS 2** | **1222 AA Elo** | **8 GB NVIDIA** with the included INT8 server; **12 GB** official eager / **24 GB** official full fast path | Reference cloning, text-described voices, and delivery instructions; English/Chinese | [Breeze](docs/engines/breeze.md) |
-| **Kokoro 82M v1.0** | **1064 AA Elo** | **CPU supported**; about **4 GB** GPU budget | Ready-made voices and a GPU-free installation route | [Kokoro](docs/engines/kokoro.md) |
-| **Chatterbox Original** | **1026 AA Elo** | **8 GB** starting GPU budget; CPU also supported | Reference-file cloning and Original-model generation controls | [Chatterbox](docs/engines/chatterbox.md) |
-| **VibeVoice Realtime 0.5B** | **2.05% WER**, SEED test-en | **4 GB+ NVIDIA** recommended; about **2 GB** published usage | Streamed English speech with ready-made voice presets | [VibeVoice](docs/engines/vibevoice.md) |
-| **Qwen3-TTS 12Hz Base 0.6B** | **1.32% WER**, SEED test-en | **8 GB NVIDIA** demonstrated upstream | Reference cloning with the smaller Qwen Base model | [Qwen](docs/engines/qwen.md) |
-| **Qwen3-TTS 12Hz Base 1.7B** | **1.24% WER**, SEED test-en | **8 GB NVIDIA** demonstrated upstream | Reference cloning with the larger Qwen Base model | [Qwen](docs/engines/qwen.md) |
-| **Chatterbox Turbo / Multilingual** | [Publisher model demos](https://github.com/resemble-ai/chatterbox#-model-zoo) | **8 GB** starting server budget; CPU route available | Turbo reduces compute; Multilingual supports a wider language set | [Chatterbox](docs/engines/chatterbox.md) |
-| **Custom OpenAI-compatible** | Your selected model's rating | Your selected server's requirements | Use another compatible speech server | [Custom Server](docs/engines/custom.md) |
+[Artificial Analysis Provider Voice Arena](https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice)
+snapshot: **2026-12-08**. Higher Elo means listeners preferred the speech more
+often. **Reference** scores belong to the named model, not the local variant
+in that row. Breeze's score is for the base model, not an individual GGUF.
 
-**AA Elo: higher is better** for listener preference. **WER: lower is better**
-for spoken-word accuracy. These are different measurements, not a shared ranking;
-Turbo/Multilingual have no matching score on the AA boards used here.
-Sources: [Artificial Analysis](https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice/open-weights),
-[Qwen evaluation](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base#evaluation),
-[Microsoft Realtime evaluation](https://github.com/microsoft/VibeVoice/blob/main/docs/vibevoice-realtime-0.5b.md#results).
-
-Breeze's rating is the upstream **Breeze TTS 2** model reference; the included
-INT8 server is its smaller-memory deployment option. Use **16 GB system RAM**
-as a project starting recommendation, or **32 GB** for more game/Docker headroom.
-See [memory sources, cloning scores, and measured local results](docs/ENGINE_COMPARISON.md)
-for the evidence behind each row and the effect of model/server settings.
+VRAM figures come from different test setups, not a head-to-head benchmark.
+Allocated memory is not always all the memory a server holds on the card.
+The card sizes are starting points, not minimums or guarantees. If the game
+and TTS share a GPU, check how much VRAM the game leaves free. With a 4 GB card,
+try Kokoro on CPU or start with Breeze Q4_K if there is enough free VRAM.
+For system RAM, **16 GB** is a starting point; **32 GB** gives more room for
+the game and server. See [measurements, sources, and cloning scores](docs/ENGINE_COMPARISON.md).
 
 ## Set It Up
 
@@ -64,7 +62,7 @@ YourGame/
 ```
 
 Install one TTS replacement script at a time. Most presets use port `8880`;
-Breeze uses `7860`. Servers sharing a port cannot run simultaneously unless you
+Breeze uses `8080`. Servers sharing a port cannot run simultaneously unless you
 change their published ports and matching config URLs.
 
 ## Pick a Preset
@@ -112,6 +110,30 @@ Speaker-name reading uses:
 | `on_speaker_change` | Read the name when the speaker changes |
 | `always` | Read the name on every line |
 | `never` | Read only the dialogue |
+
+## Emotion and Delivery
+
+**From dialogue alone** means the model uses cues in the words it reads,
+without an extra emotion instruction or tag. It can still use the character's
+preset or reference voice. For example, "We won! We actually won!" gives a
+model a clue; "I can't believe it" could mean joy, anger, or grief. The mod
+sends each line on its own. It does not infer a mood or send the surrounding
+scene. **Not verified** means there is not enough evidence for the exact
+variant in the table, not that it always sounds flat.
+
+| Engine | What to Expect From Plain Dialogue | How to Steer the Delivery |
+| --- | --- | --- |
+| **Breeze TTS 2** | Plain dialogue works, but automatic emotion matching is not verified for this GGUF setup. | For a specific emotion, give it an instruction such as "Speak softly, holding back tears." Use `instructions` in the [Breeze config](docs/engines/breeze.md#use-saved-character-voices), or an inline sound cue such as `(sigh)` in the dialogue. [Vocal cues](https://github.com/HoppouAI/Breeze-TTS-2.cpp/blob/v0.1.7/README.md#vocal-events) |
+| **Chatterbox Original / Multilingual** | Original showed some response to emotional wording in [utterance-only tests](https://github.com/boson-ai/emergenttts-eval-public#leaderboard). For Multilingual, [the model guide](https://docs.nvidia.com/ace-for-games/chatterbox-tts/nvigi-chatterbox-model-card.html#using-paralinguistic-tags-turbo-only) recommends wording that conveys the emotion; the reference voice also matters. | Use a reference clip with the delivery you want. `exaggeration` changes the strength of the delivery, not which emotion it expresses. [Model controls](https://github.com/resemble-ai/chatterbox#original-chatterbox-tips) |
+| **Chatterbox Turbo** | There is no verified plain-dialogue emotion result for the Turbo preset. | You can choose a reference voice, but Turbo's bracketed cues, such as `[laugh]`, work at the server, **not through this mod**, which strips square brackets from dialogue. [Turbo tags](https://github.com/devnen/Chatterbox-TTS-Server#using-paralinguistic-tags-turbo) |
+| **Qwen3-TTS Base (0.6B / 1.7B)** | The [1.7B Base test](https://arxiv.org/html/2611.19787) shows some text-driven expression without written directions, but it is inconsistent and can sound flat with a neutral reference. Do not assume the same result for 0.6B. | Try a reference clip with the style you want. The Base models do not expose written style instructions; Qwen's 1.7B CustomVoice and VoiceDesign are different models. [Model variants](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base#released-models-description-and-download) |
+| **Kokoro** | Some response to emotional wording, but limited in the [utterance-only test](https://github.com/boson-ai/emergenttts-eval-public#leaderboard). | Choose a voice that suits the character; the preset has no dedicated emotion control. |
+| **VibeVoice Realtime 0.5B** | Its [model guide](https://github.com/microsoft/VibeVoice/blob/main/docs/vibevoice-realtime-0.5b.md) does not establish automatic emotion matching from individual lines. | Choose a voice that suits the character; the preset has no dedicated emotion control. |
+| **Custom OpenAI-compatible** | Depends on the model. | Use only the controls your server supports. |
+
+Breeze is the clearest choice if you want to **describe how a character
+should sound in words**. The instructions in the current config apply by
+default or per character, not automatically per line.
 
 ## Playback and Compatibility
 

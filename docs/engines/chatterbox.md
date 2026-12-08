@@ -76,6 +76,9 @@ the API request. The clone example's default `Emily.wav` must also exist in
 Turbo does not implement all Original tuning controls. Remove unsupported
 `temperature`, `exaggeration`, `cfg_weight`, or `speed_factor` fields if the
 selected server/model rejects them; consult that server's `/docs`.
+Turbo's inline vocal cues such as `[laugh]` work in the server UI or with a
+direct API request. This mod removes square brackets from game dialogue before
+sending it, so they do not work as Turbo tags in-game.
 Keep `split_text: true` and `chunk_size: 50` as the project's established split
 settings, then tune against your server's schema and units.
 

@@ -1,7 +1,10 @@
 # Kokoro
 
 Use this route for ready-made voices, including a CPU-only installation.
-Hardware and AA results are in [Engine Comparison](../ENGINE_COMPARISON.md).
+CPU mode uses no VRAM. In the upstream CUDA test, unloading the model after
+a short request freed about 0.74 GiB; that is not a GPU minimum or peak usage.
+See [Engine Comparison](../ENGINE_COMPARISON.md#hardware-and-memory) for the
+full measurement.
 
 ## Start the Server
 

@@ -43,23 +43,24 @@ A string selects a voice. An object can also add per-character request settings:
 
 ```json
 "openai": {
-  "url": "http://127.0.0.1:7860/v1/audio/speech",
+  "url": "http://127.0.0.1:8080/v1/audio/speech",
   "model": "tts-1",
   "response_format": "pcm",
-  "stream": true,
   "extra_body": {
+    "stream_format": "audio",
     "seed": 42,
-    "guidance_scale": 4,
+    "cfg_scale": 1,
     "instructions": "Speak clearly and naturally."
   }
 },
-"default_voice": "clone:your_narrator",
+"default_voice": "your_narrator",
 "voices": {
-  "ExampleName1": "clone:your_character",
+  "ExampleName1": "your_character",
   "ExampleName2": {
-    "voice": "clone:your_character",
+    "voice": "your_character",
     "extra_body": {
-      "instructions": "Speak calmly and thoughtfully."
+      "instructions": "Speak calmly and thoughtfully.",
+      "cfg_scale": 2.5
     }
   }
 }
@@ -71,7 +72,7 @@ Omitting a profile's `voice` uses `default_voice`.
 
 `extra_body` is for backend-specific options. Set `input`, `voice`, `model`,
 and `response_format` using their dedicated fields; overriding those from
-`extra_body` is rejected. Instructions/guidance fields above are Breeze features,
+`extra_body` is rejected. `instructions` and `cfg_scale` are Breeze server options,
 not universal OpenAI features. Only send options the selected server accepts.
 
 For Breeze voice design, set `default_voice: null` and supply meaningful
@@ -79,7 +80,7 @@ For Breeze voice design, set `default_voice: null` and supply meaningful
 its own voice. The voice field is then omitted from the request.
 
 `openai.speed` is optional and omitted when null. `openai.stream` is also
-optional: Qwen's preset intentionally omits it. Transport format and actual
+optional: Breeze and Qwen stream without it. Transport format and actual
 streaming behavior are server-specific.
 
 ## Native Chatterbox Profiles

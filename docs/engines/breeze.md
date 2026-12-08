@@ -1,99 +1,99 @@
 # Breeze TTS 2
 
-At a glance: **1222 AA Provider Voice Elo** for the upstream model, and an
-**8 GB NVIDIA GPU target** for this guide's INT8 server. The model supports
-reference cloning, text-described voice design, and delivery instructions.
-[AA quality reference](https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice/open-weights).
+Run [Breeze-TTS-2.cpp](https://github.com/HoppouAI/Breeze-TTS-2.cpp) on Windows or
+Linux without Docker or Python. It reads English and Mandarin, and can clone a
+voice from a WAV reference or create one from a written description.
 
-This guide targets **remominor/breeze-tts-api**, using its INT8 hybrid checkpoint.
-Its documented deployment requires Linux and NVIDIA CUDA and targets an 8 GB GPU.
-See [Engine Comparison](../ENGINE_COMPARISON.md) for qualifications and AA results.
-[Server requirements](https://github.com/remominor/breeze-tts-api#requirements).
+## Start Breeze
 
-## Official Model and INT8 Server
+1. Download and unpack the [Windows or Linux x64 Vulkan release](https://github.com/HoppouAI/Breeze-TTS-2.cpp/releases/tag/v0.1.7)
+   (v0.1.7 or later).
+2. Download [breeze-tts-2-q8_0.gguf](https://huggingface.co/HoppouAI/Breeze-TTS-2.cpp/blob/main/breeze-tts-2-q8_0.gguf)
+   into the same folder as the server. No separate tokenizer download is needed
+   for the prebuilt GGUF.
+3. Open a terminal in that folder and run the command for your system.
 
-These are deployment options for **Breeze TTS 2**, not different model families.
-The original PyTorch implementation recommends **12 GB GPU memory for eager
-inference** or **24 GB for the full fast path**, with reported usage of about
-7.7 GiB and 14.4 GiB respectively.
-[Original-project requirements](https://github.com/breezeblue-ai/breeze-tts#requirements).
+Windows (PowerShell):
 
-The included presets use the **8 GB-target INT8 server** below. Its JSON API and
-saved profile IDs match this mod. The official server's multipart reference-upload
-API is a different request format; the included JSON presets target remominor's
-server. See [comparison and local memory measurement](../ENGINE_COMPARISON.md).
+```powershell
+.\breeze-server.exe .\breeze-tts-2-q8_0.gguf --host 127.0.0.1 --port 8080 --webui
+```
 
-## Start the Server
+Linux:
 
 ```sh
-git clone https://github.com/remominor/breeze-tts-api
-cd breeze-tts-api
-docker compose up -d --build
+./breeze-server ./breeze-tts-2-q8_0.gguf --host 127.0.0.1 --port 8080 --webui
 ```
 
-The default port is **7860**, and first startup downloads model assets.
-On Windows this is a Linux-container deployment through Docker Desktop/WSL2
-with NVIDIA GPU access, rather than a documented native Windows installation;
-this project has not game-tested that route.
-[Docker deployment](https://github.com/remominor/breeze-tts-api#docker-and-compose-deployment).
+Open [the Breeze web UI](http://127.0.0.1:8080/) after the model finishes loading.
+Keep the server running while you play and bound to `127.0.0.1` for local use;
+it does not authenticate requests. If port 8080 is taken, choose another port
+and change `openai.url` in the game config to match.
 
-Open `http://127.0.0.1:7860/` for the server UI and
-`http://127.0.0.1:7860/docs` for its API schema. Wait until the model is ready.
+## Try Without a Reference
 
-## Saved Character Voices
+Use [breeze_design.json](../../configs/breeze_design.json) in the
+[two-file game setup](../../README.md#set-it-up), then start the game and press
+**V**. This preset does not require a saved voice.
 
-1. In the server UI, upload clean reference audio and its **exact transcript**.
-2. Save the voice profile and copy its actual ID.
-3. Copy [breeze.json](../../configs/breeze.json) as `game/renpy_universal_tts_config.json`.
-4. Replace every `clone:example_*` placeholder with a saved profile ID.
+Edit `openai.extra_body.instructions` for the default voice description, or
+`voices.<speaker>.extra_body.instructions` for an individual character. Keep
+the relevant `voice` or `default_voice` set to `null` to omit the API voice
+field. A fixed seed does not guarantee the same voice on every line; use saved
+reference voices for a consistent cast.
 
-You can list saved profiles with:
+## Use Saved Character Voices
 
-```sh
-curl --fail --silent --show-error http://127.0.0.1:7860/v1/audio/voices
-```
+1. In the Breeze web UI, open **Clone**, select a reference WAV you have
+   permission to use, and enter its **exact transcript**.
+2. Enter a permanent name under **Save As**, such as `narrator`, and click
+   **Save Voice**. The server stores it as a `.breeze` file in its voices folder.
+3. Use [breeze.json](../../configs/breeze.json) instead of the design preset.
+   Replace the placeholder IDs in `default_voice` and `voices` with the names
+   shown in **Voice Library**. Use the plain ID, for example `narrator`, not a
+   filename or an ID with a `clone:` prefix.
 
-The server supports reusable profiles via its upload endpoint. Registration is
-done once in its UI; the game sends the saved ID on each line.
-[Profile API](https://github.com/remominor/breeze-tts-api#profiles-and-endpoint-summary).
+The game only sends the saved ID, so the server does not have to re-encode
+the reference for every line. To direct delivery, add `instructions` and a
+`cfg_scale` override to a character's voice entry. The preset uses `cfg_scale: 1`
+for straight cloning and `2.5` for the directed example. Higher guidance can
+follow instructions more closely, but is slower.
+[Saved voices](https://github.com/HoppouAI/Breeze-TTS-2.cpp/blob/v0.1.7/docs/voices.md)
 
-```json
-"default_voice": "clone:your_narrator_id",
-"voices": {
-  "ExampleName1": "clone:your_character_id",
-  "ExampleName2": {
-    "voice": "clone:your_character_id",
-    "extra_body": {
-      "instructions": "Speak calmly and thoughtfully.",
-      "guidance_scale": 4
-    }
-  }
-}
-```
+If upgrading an older Breeze setup, re-save its reference WAVs and transcripts
+in the new web UI. Start with one of the updated presets and copy your speaker
+names and instructions into it. The old server's voice IDs and settings do not
+carry over as-is.
 
-This selects a clone for ExampleName1 and directs that clone's delivery for
-ExampleName2. English and Chinese are the model's documented languages.
-[Voice cloning and direction](https://github.com/breezeblue-ai/breeze-tts#-voice-direction).
+## Hardware and Quality
 
-## Voice Design
+Vulkan supports NVIDIA, AMD and Intel GPUs. The x64 releases need AVX2. On
+Linux the prebuilt release requires glibc 2.35 or later and the Vulkan build
+needs a Vulkan loader (e.g. `libvulkan1` on Debian/Ubuntu). Add `--cpu` to force
+CPU mode. Real-time CPU generation is not guaranteed.
+[Release requirements](https://github.com/HoppouAI/Breeze-TTS-2.cpp/releases/tag/v0.1.7)
 
-Use [breeze_design.json](../../configs/breeze_design.json) to describe a voice
-without reference audio. `default_voice: null` omits the API voice field.
-Each character can override the global `extra_body.instructions`. The supplied
-seed helps reproducibility but does not guarantee identical identity across
-independent generated lines. Use saved reference profiles for a stable cast.
+| Model variant | Approx. VRAM for TTS | When to use it |
+| --- | ---: | --- |
+| Q8_0 | 4 GB | Start here |
+| Q6_K | 3.5 GB | A little less GPU memory |
+| Q4_K | 3 GB | Limited GPU memory |
+| F16 | 7 GB | Unquantized reference variant |
 
-## Stream Settings
+These are [upstream estimates](https://github.com/HoppouAI/Breeze-TTS-2.cpp/blob/v0.1.7/docs/models.md#quantizing),
+not minimum GPU capacities. Leave additional VRAM for the game. Use a standard
+variant first; experimental `-dd` variants can degrade on longer speech.
 
-The presets request `stream: true`, `response_format: pcm`, and
-`stream_format: audio`: continuous 24 kHz mono s16le bytes for ffplay.
-SSE/base64 events are not supported by this player.
-[Speech response formats](https://github.com/remominor/breeze-tts-api#voice-clone-or-direction).
+The original Breeze TTS 2 scored **1227 AA Provider Voice Elo** in the
+[2026-12-08 snapshot](../ENGINE_COMPARISON.md#artificial-analysis-quality).
+That is a base-model reference, not a separate score for a GGUF variant. The
+[model license](https://huggingface.co/BreezeBlue/Breeze-TTS-2#license-and-responsible-use)
+sets research and non-commercial terms for the weights and self-hosted output.
 
-This server permits one GPU request at a time. The mod briefly retries a `409`
-busy response while that line remains current, and abandons the retry after a
-skip or self-voicing shutdown. It does not use the experimental continuation API.
+## Streaming Details
 
-Check the model's [research/non-commercial license](https://github.com/remominor/breeze-tts-api/blob/main/MODEL_LICENSE)
-for the intended use of locally generated output.
-Return to [game installation](../../README.md#set-it-up).
+Both presets send OpenAI-compatible JSON to `/v1/audio/speech`. With
+`response_format: pcm` and `stream_format: audio`, the server streams raw
+24 kHz mono s16le to ffplay. No `stream: true`, WebSocket, or SSE is needed.
+The mod briefly retries HTTP 409 for the current line if the server is busy.
+[Server API](https://github.com/HoppouAI/Breeze-TTS-2.cpp/blob/v0.1.7/docs/server.md#openai-compatible-requests)
