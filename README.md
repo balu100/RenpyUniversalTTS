@@ -1,19 +1,58 @@
 # Ren'Py Universal TTS
 
-Read Ren'Py dialogue with a local AI voice. Press **V** to enable self-voicing;
-press it again to stop. Character voices and speaker-name reading are configured
-in one JSON file.
+Give characters in a desktop Ren'Py game their own AI voices. The mod uses
+Ren'Py's built-in self-voicing switch (**V**); a separate TTS server generates
+the audio and ffplay plays it. The game itself doesn't load model weights.
 
-## What You Need
+## Set It Up
 
-- A desktop Ren'Py game on Windows or Linux.
-- `renpy_universal_tts.rpy` and `renpy_universal_tts_config.json` in its `game/` folder.
-- **curl and ffplay** on the gaming computer. ffplay is included in FFmpeg builds.
-- One running **TTS server**, on that computer or another reachable machine.
+**First time?** Try Kokoro on CPU for a ready-made voice without using GPU
+memory. The example below runs the server on the same computer as the game.
+Already have a server, or don't want Docker? Skip step 1 and use the matching
+[engine guide](#engines-at-a-glance) and [preset](#pick-a-preset).
 
-The server runs the AI model and determines the CPU/GPU and memory requirements.
-The game-side script does not load model weights. Docker is needed only for the
-server installation routes that use it.
+1. **Start the server.** With Docker running, enter this command in a terminal.
+   Wait for Kokoro to finish loading and leave the server running while you play.
+
+   ```sh
+   docker run --rm -p 127.0.0.1:8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest
+   ```
+
+2. **Check the player on the gaming computer.** On Windows, run
+   `curl.exe --version` and `ffplay.exe -version`. If ffplay is missing, choose
+   an FFmpeg build that includes it; you can also place ffplay beside the mod's
+   `.rpy` file. On Debian/Ubuntu, install both with `sudo apt install curl ffmpeg`.
+3. **Copy two files.** Download and unpack this repository (on GitHub:
+   **Code → Download ZIP**). With the game closed, copy
+   [renpy_universal_tts.rpy](renpy_universal_tts.rpy) and
+   [configs/kokoro.json](configs/kokoro.json) into the game's existing `game/`
+   folder. Rename the copied JSON to **`renpy_universal_tts_config.json`**.
+   Back up any existing config before replacing it. The repository's root
+   config selects **VibeVoice**, not Kokoro.
+
+   ```text
+   YourGame/
+     game/
+       renpy_universal_tts.rpy
+       renpy_universal_tts_config.json
+   ```
+
+4. **Listen to a line.** Start the game, go to dialogue, and press **V**.
+   With this setup an unmapped character should use Kokoro's `af_heart`.
+   Press **V** again to stop. If you hear the game's system voice or nothing at
+   all, start with [Troubleshooting](TROUBLESHOOTING.md) and
+   `game/renpy_universal_tts_debug.log`.
+
+For a different engine, follow its setup guide and copy **its** preset in step 3.
+For a server on another computer, set the preset's full speech URL to that
+server's reachable address; `127.0.0.1` on the gaming PC means the gaming PC
+itself. The Docker command above only accepts connections from the same
+computer. Install just one self-voicing replacement at a time.
+
+**Compatibility:** Designed for Windows and Linux desktop games using Ren'Py 7
+or 8. Android, iOS, and web builds are outside this workflow. Actual playthrough
+coverage is narrower than the target: see [Compatibility](docs/COMPATIBILITY.md)
+for the reported Ren'Py 7.7.3 test and the limits of later automated checks.
 
 ## Engines at a Glance
 
@@ -42,29 +81,6 @@ try Kokoro on CPU or start with Breeze Q4_K if there is enough free VRAM.
 For system RAM, **16 GB** is a starting point; **32 GB** gives more room for
 the game and server. See [measurements, sources, and cloning scores](docs/ENGINE_COMPARISON.md).
 
-## Set It Up
-
-1. Follow **one engine guide** above. Start its server and wait until its model is ready.
-2. Install FFmpeg, including ffplay, and curl. On Windows check `curl.exe --version`
-   and `ffplay.exe -version`; ffplay can also be placed beside the `.rpy` file.
-   On Debian/Ubuntu use `sudo apt install curl ffmpeg`.
-3. Copy `renpy_universal_tts.rpy` into the game's `game/` folder.
-4. Copy the chosen preset from `configs/` into that folder and rename it to
-   **`renpy_universal_tts_config.json`**. Replace its existing config if present.
-5. Edit the server URL and voice IDs as described in the engine guide. Start the
-   game and press **V**.
-
-```text
-YourGame/
-  game/
-    renpy_universal_tts.rpy
-    renpy_universal_tts_config.json
-```
-
-Install one TTS replacement script at a time. Most presets use port `8880`;
-Breeze uses `8080`. Servers sharing a port cannot run simultaneously unless you
-change their published ports and matching config URLs.
-
 ## Pick a Preset
 
 | Preset | Purpose |
@@ -80,30 +96,32 @@ change their published ports and matching config URLs.
 | [custom_openai.json](configs/custom_openai.json) | Other compatible speech APIs |
 
 Example names and custom voice IDs are placeholders. Reference audio is not bundled.
-Register your voices on the server before selecting them in a config.
-For stock Chatterbox WAV streaming, see the format change in its guide.
+Built-in voices do not need registration. For cloned or custom voices, prepare
+them on the server as described in the engine guide. For stock Chatterbox, use
+[its WAV settings](docs/engines/chatterbox.md#match-the-audio-format) rather
+than feeding a WAV header to a raw PCM player.
 
 ## Change Character Voices
 
-For OpenAI-compatible presets, an unmatched speaker uses `default_voice`:
+For example, to give two characters different Kokoro voices, edit the following
+fields **inside** your installed Kokoro preset. Keep its `openai`, `request`,
+and other settings. Use speaker names as they appear in your game and voice IDs
+your server provides. An unmatched character gets `default_voice`.
 
 ```json
-"default_voice": "af_heart",
-"voices": {
-  "ExampleName1": "af_bella",
-  "ExampleName2": "am_puck"
+{
+  "default_voice": "af_heart",
+  "voices": {
+    "Narrator": "af_heart",
+    "ExampleName1": "af_bella",
+    "ExampleName2": "am_puck"
+  },
+  "speaker_name_mode": "on_speaker_change"
 }
 ```
 
-Replace the example names with the displayed speaker names in your game.
-For Chatterbox references and Breeze instructions, use their engine guides.
+For Chatterbox references and Breeze directions, use their engine guides.
 [Config Examples](CONFIG_EXAMPLES.md) explains inheritance and advanced fields.
-
-Speaker-name reading uses:
-
-```json
-"speaker_name_mode": "on_speaker_change"
-```
 
 | Value | Result |
 | --- | --- |
@@ -137,8 +155,15 @@ default or per character, not automatically per line.
 
 ## Playback and Compatibility
 
-Audio streams through external ffplay. It has its own volume; the game's voice
-slider does not control it. Set `tools.ffplay_volume` between `0` and `100` if needed.
+The mod pipes the server response from curl into ffplay. For a responsive game,
+judge the wait from displaying a line to **hearing its first word**. A server
+can generate a whole line faster than real time and still make you wait if it
+sends the audio only at the end. Conversely, an early first byte doesn't tell
+you when ffplay and your audio device actually start playback.
+[How to compare timings](docs/DEVELOPMENT.md#benchmark-procedure).
+
+ffplay has its own volume; the game's voice slider does not control it. Set
+`tools.ffplay_volume` between `0` and `100` if needed.
 New dialogue interrupts the previous line. Audio is generated again on each
 request; this version does not maintain an audio cache.
 
@@ -152,4 +177,4 @@ screens. See [Compatibility](docs/COMPATIBILITY.md) for test coverage.
 
 - [Troubleshooting](TROUBLESHOOTING.md): config, server, tool, and audio errors.
 - [Config Examples](CONFIG_EXAMPLES.md): all optional settings.
-- [Development](docs/DEVELOPMENT.md): tests, release packaging, and benchmarks.
+- [Development](docs/DEVELOPMENT.md): config validation, server probes, and in-game checks.
