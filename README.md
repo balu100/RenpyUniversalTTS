@@ -89,17 +89,18 @@ the game and server. See [measurements, sources, and cloning scores](docs/ENGINE
 | [kokoro_mp3.json](configs/kokoro_mp3.json) | Kokoro encoded MP3 fallback |
 | [vibevoice.json](configs/vibevoice.json) | VibeVoice Realtime PCM stream |
 | [qwen.json](configs/qwen.json) | Qwen registered voice IDs |
-| [chatterbox_predefined.json](configs/chatterbox_predefined.json) | Predefined files, PCM-capable server |
-| [chatterbox_clone.json](configs/chatterbox_clone.json) | Reference files, PCM-capable server |
+| [chatterbox_predefined_wav.json](configs/chatterbox_predefined_wav.json) | Stock Chatterbox, predefined voices and WAV streaming |
+| [chatterbox_clone_wav.json](configs/chatterbox_clone_wav.json) | Stock Chatterbox, reference cloning and WAV streaming |
+| [chatterbox_predefined.json](configs/chatterbox_predefined.json) | Predefined voices, legacy PCM-capable fork |
+| [chatterbox_clone.json](configs/chatterbox_clone.json) | Reference cloning, legacy PCM-capable fork |
 | [breeze.json](configs/breeze.json) | Breeze saved clones and optional direction |
 | [breeze_design.json](configs/breeze_design.json) | Breeze voices described in text |
 | [custom_openai.json](configs/custom_openai.json) | Other compatible speech APIs |
 
 Example names and custom voice IDs are placeholders. Reference audio is not bundled.
 Built-in voices do not need registration. For cloned or custom voices, prepare
-them on the server as described in the engine guide. For stock Chatterbox, use
-[its WAV settings](docs/engines/chatterbox.md#match-the-audio-format) rather
-than feeding a WAV header to a raw PCM player.
+them on the server as described in the engine guide. Use the WAV presets for
+[stock Chatterbox](docs/engines/chatterbox.md#match-the-audio-format), not the PCM ones.
 
 ## Change Character Voices
 
@@ -169,6 +170,13 @@ request; this version does not maintain an audio cache.
 
 Missing or invalid configs leave the game's original self-voicing handler in
 place. Errors are recorded in `game/renpy_universal_tts_debug.log`.
+
+If the server or a required tool fails before ffplay starts, the current line
+can fall back to Ren'Py's built-in speech. The first failure shows a brief
+notice, and the first line that falls back announces the reason. New dialogue
+keeps trying the configured server and resumes normal voices when it recovers.
+The mod does not replay a line if ffplay may already have started playing it.
+Ren'Py's clipboard, debug, and screen reader behavior is left unchanged.
 
 This is a desktop drop-in mod, not a guarantee for every game's custom dialogue
 screens. See [Compatibility](docs/COMPATIBILITY.md) for test coverage.

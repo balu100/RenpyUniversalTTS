@@ -22,34 +22,31 @@ This is its default NVIDIA route. CPU users instead run
 and AMD use their own Compose files.
 [Hardware-specific installation](https://github.com/devnen/Chatterbox-TTS-Server#using-docker-compose-recommended).
 
-Use the port published by that Compose file. The upstream guide commonly uses
-`8004`; this project's older presets use `8880`. Set `chatterbox.url` to the
-actual endpoint, for example `http://127.0.0.1:8004/tts`.
+The stock presets use `http://127.0.0.1:8004/tts`, the default from the
+upstream Compose setup. If you publish another port or run the server on
+another computer, change `chatterbox.url` to match.
 
 ## Match the Audio Format
 
-The supplied presets preserve the **PCM-capable server** setup previously used
-by this project: `output_format: pcm`, `stream: true`, `split_text: true`, and
-`chunk_size: 50`. A server merely accepting `stream` does not guarantee raw PCM.
-
-Current upstream documents native `/tts` streaming as **WAV**. With that server,
-change this field in either Chatterbox preset:
-
-```json
-"output_format": "wav"
-```
-
-With the new short presets, the script infers encoded playback from that format.
-If your older config has `audio.raw_pcm`, change it to `false` too. ffplay then
-decodes WAV instead of treating its header as PCM samples. Older builds without
-streaming can use WAV with `stream: false`.
+Stock native `/tts` streams **WAV**, so start with one of the `_wav.json`
+presets below. The mod infers encoded playback from `output_format: "wav"`.
+If migrating an older config to stock Chatterbox, also remove any explicit
+`audio.raw_pcm: true` or change it to `false` so ffplay decodes the WAV header
+correctly. Older server builds without streaming can use WAV with
+`stream: false`.
 [Upstream streaming behavior](https://github.com/devnen/Chatterbox-TTS-Server#-v200-highlights-new).
+
+The original [predefined PCM preset](../../configs/chatterbox_predefined.json)
+and [clone PCM preset](../../configs/chatterbox_clone.json) still target a
+**PCM-capable fork** on port `8880`. Keep using them if that is your setup.
 
 ## Predefined and Cloned Voices
 
-Use [chatterbox_predefined.json](../../configs/chatterbox_predefined.json) for
-predefined references, or [chatterbox_clone.json](../../configs/chatterbox_clone.json)
-for cloning. Rename the chosen file to `game/renpy_universal_tts_config.json`.
+For stock Chatterbox, use
+[chatterbox_predefined_wav.json](../../configs/chatterbox_predefined_wav.json)
+for predefined voices, or
+[chatterbox_clone_wav.json](../../configs/chatterbox_clone_wav.json) for cloning.
+Rename the chosen file to `game/renpy_universal_tts_config.json`.
 
 Predefined filenames must exist in the server's `voices/` directory. Clone
 filenames must exist in its **`reference_audio/` directory**, not the game folder.
@@ -70,8 +67,9 @@ The mod sends a filename and does not upload a recording.
 
 Every profile inherits all `default_profile` values. A speaker overrides only
 the fields it supplies; switching modes removes the other mode's filename from
-the API request. The clone example's default `Emily.wav` must also exist in
-`reference_audio/`. All named references are examples, not bundled files.
+the API request. The stock presets use filenames from upstream's sample
+voices and reference recordings. The old PCM presets use different examples;
+replace those names with files present in your own server folders.
 
 Turbo does not implement all Original tuning controls. Remove unsupported
 `temperature`, `exaggeration`, `cfg_weight`, or `speed_factor` fields if the
