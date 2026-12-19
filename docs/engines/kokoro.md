@@ -13,14 +13,18 @@ Install Docker, then run one command.
 CPU:
 
 ```sh
-docker run -p 8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest
+docker run -p 127.0.0.1:8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest
 ```
 
 NVIDIA GPU (check the upstream image selector for newer GPU generations):
 
 ```sh
-docker run --gpus all -p 8880:8880 ghcr.io/remsky/kokoro-fastapi-gpu:latest
+docker run --gpus all -p 127.0.0.1:8880:8880 ghcr.io/remsky/kokoro-fastapi-gpu:latest
 ```
+
+These commands publish the server only on the same computer as the game.
+If you deliberately put the server on another computer, publish it on a
+trusted interface and update the game config's full URL.
 
 The server documents separate CPU, NVIDIA, and experimental AMD paths.
 [Server installation and GPU-specific tags](https://github.com/remsky/Kokoro-FastAPI#quick-start-docker).

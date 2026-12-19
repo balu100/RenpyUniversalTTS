@@ -21,14 +21,17 @@ Check the **complete** endpoint and its published port:
 | Preset | Default Speech Endpoint |
 | --- | --- |
 | Kokoro / VibeVoice / Qwen / custom | `http://127.0.0.1:8880/v1/audio/speech` |
+| Chatterbox stock WAV setup | `http://127.0.0.1:8004/tts` |
 | Chatterbox legacy PCM setup | `http://127.0.0.1:8880/tts` |
 | Breeze | `http://127.0.0.1:8080/v1/audio/speech` |
 
-Stock Chatterbox commonly publishes port 8004. Follow its actual Compose file.
-Run one server per port. A model still downloading/loading is not yet ready.
+Follow the actual port published by Compose. Run one server per port.
+A model still downloading/loading is not yet ready.
 
 The debug log records a pipe result with HTTP status, curl exit code, and player
-exit code, followed by tool error text.
+exit code when available. It omits spoken text and raw tool error output by
+default. Set the top-level `"log_dialogue": true` and restart the game if you
+need those details. Redact dialogue and sensitive values before sharing a log.
 
 | Result | Check |
 | --- | --- |
@@ -40,18 +43,44 @@ exit code, followed by tool error text.
 | HTTP 429 | Server rate limit |
 | HTTP 503 | Model not ready; inspect server logs, including GPU memory errors |
 
-HTTP error bodies are blocked from the audio pipe. A server returning HTTP 200
-with non-audio bytes or an incompatible format still needs investigation.
+HTTP error bodies and obvious non-audio content types such as HTML, JSON, or
+SSE are blocked before playback. A server that sends incorrect bytes under an
+audio or generic binary content type can still fail in ffplay.
+
+If failure occurs before ffplay starts, the current line can use built-in
+speech instead. The first failure shows a brief nonmodal notice, and the first
+built-in utterance adds a short explanation. Later fallback speech does not
+repeat it. New lines retry the configured server, and the normal voice returns
+on recovery.
 
 ## API Works but There Is No Sound
 
 On Windows check `curl.exe --version` and `ffplay.exe -version`.
 On Linux check `curl --version` and `ffplay -version`.
-Set `tools.curl_path` / `tools.ffplay_path` if tools are not on PATH or beside
-the script. Player errors now appear in the debug log.
+On Windows, if those commands work in a terminal but the game reports
+`WindowsError(2)` or that a tool was not found, check the exact paths with
+`where.exe curl.exe` and `where.exe ffplay.exe`. A game launched by an already
+running launcher can inherit an older PATH. Restart that launcher or start the
+game from a terminal with the updated PATH. If Explorer still sees the old PATH,
+sign out and back in. The log names the tool that could not start.
+
+You can also put the executable paths explicitly in the game config, using
+your actual paths, including the `.exe` filenames:
+
+```json
+"tools": {
+  "curl_path": "C:/Tools/curl/bin/curl.exe",
+  "ffplay_path": "C:/Tools/ffmpeg/bin/ffplay.exe"
+}
+```
+
+Merge these fields into any existing `tools` block; do not create a second
+block. Restart the game after editing.
 
 A `pipe finished` message confirms process completion, not that the device
 audibly played speech. Check system output device and volume too.
+If ffplay already started, the mod does not replay the line with built-in
+speech because some audio may already have played.
 
 ## Loud Noise or Wrong-Speed Speech
 

@@ -93,6 +93,12 @@ init 999 python:
             pass
 
 
+    def universal_tts_log_text(text):
+        if UNIVERSAL_TTS_CONFIG.get("log_dialogue") is True:
+            return repr(text)
+        return "<redacted>"
+
+
     def universal_tts_add_unique_path(paths, path):
         if not path:
             return
@@ -194,14 +200,21 @@ init 999 python:
             for key in ("input", "voice", "model", "response_format"):
                 if key in value:
                     errors.append(path + "." + key + " must be set in its dedicated config field")
-            if value.get("stream_format") == "sse":
+            if "stream" in value:
+                boolean(value["stream"], path + ".stream")
+            if "speed" in value:
+                number(value["speed"], path + ".speed", 0.01)
+            stream_format = value.get("stream_format")
+            if isinstance(stream_format, string_types) and stream_format.strip().lower() == "sse":
                 errors.append(path + ".stream_format must be audio; ffplay cannot decode SSE events")
             return value
 
         data = object_at(data, "config")
-        known_keys(data, ("enabled", "engine", "speaker_name_mode", "tools", "audio", "network", "request", "request_type", "openai", "chatterbox", "default_voice", "voices"), "config")
+        known_keys(data, ("enabled", "engine", "speaker_name_mode", "tools", "audio", "network", "request", "request_type", "openai", "chatterbox", "default_voice", "voices", "log_dialogue"), "config")
         if "enabled" in data:
             boolean(data["enabled"], "enabled")
+        if "log_dialogue" in data:
+            boolean(data["log_dialogue"], "log_dialogue")
         if data.get("enabled") is False:
             return errors
         mode = data.get("speaker_name_mode", "on_speaker_change")
@@ -458,8 +471,15 @@ init 999 python:
             self.last_spoken_speaker = None
             self.pending_speaker = None
             self.process = None
-            self.request_file = None
             self.error_notified = False
+            self.shutdown = False
+            self.worker_stopped = threading.Event() if threading is not None else None
+            self.result = None
+            self.original_tts = None
+            self.calling_native = False
+            self.native_fallback = False
+            self.outage = False
+            self.outage_spoken = False
 
             if threading is not None:
                 self.lock = threading.RLock()
@@ -723,56 +743,99 @@ init 999 python:
 
 
     def universal_tts_possible_executable_paths(configured, fallback):
-        configured = universal_tts_to_text(configured).strip()
+        """Absolute candidates only. Don't leave final lookup to CreateProcess."""
+        name = universal_tts_to_text(configured).strip() or fallback
+        windows = os.name == "nt"
+        if windows and len(name) >= 2 and name[0] == name[-1] == '"':
+            name = name[1:-1]
+        name = os.path.expandvars(os.path.expanduser(name))
+        if windows and not os.path.splitext(name)[1]:
+            name += ".exe"
 
-        if not configured:
-            configured = fallback
-
-        names = [configured]
-
-        if os.name == "nt" and not configured.lower().endswith(".exe"):
-            names.append(configured + ".exe")
-
-        bases = []
-        candidates = []
+        config_file = globals().get("UNIVERSAL_TTS_CONFIG_PATH")
         gamedir = getattr(config, "gamedir", None)
         basedir = getattr(config, "basedir", None)
-        module_file = globals().get("__file__", None)
+        config_dir = os.path.dirname(config_file) if config_file else gamedir
+        system_root = os.environ.get("SystemRoot") or os.environ.get("WINDIR")
+        native_curl = (windows and fallback == "curl" and system_root
+                       and os.path.isabs(system_root) and sys.maxsize <= 2147483647)
+        candidates = []
 
+        def add(directory, filename):
+            # Reject empty/relative PATH entries rather than searching an arbitrary CWD.
+            if directory and os.path.isabs(directory):
+                path = os.path.normpath(os.path.join(directory, filename))
+                if path not in candidates:
+                    candidates.append(path)
+
+        if os.path.isabs(name) or os.path.dirname(name) or os.path.splitdrive(name)[0]:
+            # Explicit paths never silently select an unrelated executable from PATH.
+            if os.path.isabs(name) and (not windows or os.path.splitdrive(name)[0]):
+                candidates.append(os.path.normpath(name))
+                if native_curl and os.path.normcase(os.path.normpath(name)) == os.path.normcase(
+                        os.path.join(system_root, "System32", "curl.exe")):
+                    add(os.path.join(system_root, "Sysnative"), "curl.exe")
+            elif not os.path.splitdrive(name)[0] and not os.path.isabs(name):
+                add(config_dir, name)
+            return candidates
+
+        add(config_dir, name)
+        module_file = globals().get("__file__")
         if module_file:
-            universal_tts_add_unique_path(bases, os.path.dirname(module_file))
-
+            add(os.path.dirname(module_file), name)
         for base in (gamedir, basedir):
-            universal_tts_add_unique_path(bases, base)
-
             if base:
-                universal_tts_add_unique_path(bases, os.path.join(base, "renpyuniversaltts"))
-                universal_tts_add_unique_path(bases, os.path.join(base, "game", "renpyuniversaltts"))
+                add(base, name)
+                add(os.path.join(base, "renpyuniversaltts"), name)
+                add(os.path.join(base, "game", "renpyuniversaltts"), name)
 
-        for base in bases:
-            if not base:
-                continue
+        search_path = os.environ.get("PATH", "")
+        if not isinstance(search_path, text_type):
+            search_path = search_path.decode(sys.getfilesystemencoding() or "utf-8", "replace")
+        for entry in search_path.split(os.pathsep):
+            if windows:
+                entry = os.path.expandvars(entry.strip('"'))
+            add(entry, name)
 
-            for name in names:
-                if os.path.isabs(name) or os.sep in name or "/" in name:
-                    candidates.append(name)
-                else:
-                    candidates.append(os.path.join(base, name))
-
-        candidates.extend(names)
-
+        if windows and name.lower() == "curl.exe" and system_root and os.path.isabs(system_root):
+            # Sysnative exists only for a WOW64 process on a compatible Windows host.
+            if native_curl:
+                add(os.path.join(system_root, "Sysnative"), name)
+            add(os.path.join(system_root, "System32"), name)
+        if windows and name.lower() == "ffplay.exe":
+            # The stable per-user WinGet link, when the installation provides one.
+            # Don't crawl versioned package folders or alter the user's environment.
+            local_app_data = os.environ.get("LOCALAPPDATA")
+            if local_app_data and os.path.isabs(local_app_data):
+                add(os.path.join(local_app_data, "Microsoft", "WinGet", "Links"), name)
         return candidates
 
 
-    def universal_tts_find_existing_path(candidates):
-        for candidate in candidates:
-            try:
-                if os.path.exists(candidate):
-                    return candidate
-            except Exception:
-                pass
+    def universal_tts_resolve_executable(configured, fallback):
+        state = _universal_tts_state
+        cache = getattr(state, "resolved_tools", None)
+        if cache is None:
+            cache = {}
+            state.resolved_tools = cache
+        key = (configured, os.environ.get("PATH", ""))
+        old_key, old_path = cache.get(fallback, (None, None))
 
-        return candidates[-1]
+        def usable(path):
+            return path and os.path.isfile(path) and (os.name == "nt" or os.access(path, os.X_OK))
+
+        if key == old_key and usable(old_path):
+            return old_path
+        for path in universal_tts_possible_executable_paths(configured, fallback):
+            if usable(path):
+                cache[fallback] = (key, path)
+                universal_tts_debug("UNIVERSAL TTS: resolved %s executable: %r" % (fallback, path))
+                return path
+        if key != old_key or old_path is not None:
+            universal_tts_debug("UNIVERSAL TTS: could not resolve %s executable %r; "
+                                "set tools.%s_path to its full path." % (fallback, configured, fallback))
+        # Never cache a negative result: the user may install a tool during play.
+        cache[fallback] = (key, None)
+        raise OSError(2, "%s executable not found; configure tools.%s_path" % (fallback, fallback))
 
 
     def universal_tts_tools():
@@ -785,12 +848,12 @@ init 999 python:
 
     def universal_tts_find_curl_path():
         tools = universal_tts_tools()
-        return universal_tts_find_existing_path(universal_tts_possible_executable_paths(tools.get("curl_path", "curl"), "curl"))
+        return universal_tts_resolve_executable(tools.get("curl_path", "curl"), "curl")
 
 
     def universal_tts_find_ffplay_path():
         tools = universal_tts_tools()
-        return universal_tts_find_existing_path(universal_tts_possible_executable_paths(tools.get("ffplay_path", "ffplay"), "ffplay"))
+        return universal_tts_resolve_executable(tools.get("ffplay_path", "ffplay"), "ffplay")
 
 
     def universal_tts_subprocess_kwargs():
@@ -1010,12 +1073,14 @@ init 999 python:
         network = universal_tts_section("network")
         return [
             universal_tts_find_curl_path(),
+            "--disable",
             "--fail",
             "--silent",
             "--show-error",
             "--no-buffer",
             "--location",
             "--max-redirs", "3",
+            "--suppress-connect-headers",
             "--connect-timeout", str(network.get("connect_timeout", 5)),
             "--max-time", str(network.get("request_timeout", 120)),
             "--header", "Content-Type: application/json",
@@ -1033,17 +1098,9 @@ init 999 python:
             pass
 
 
-    def universal_tts_terminate_process(process):
-        if process is None:
-            return
-
-        curl_process = getattr(process, "_universal_tts_curl_process", None)
-
-        if curl_process is not None:
-            universal_tts_terminate_process(curl_process)
-
+    def universal_tts_terminate_child(process):
         try:
-            if process.poll() is None:
+            if process is not None and process.poll() is None:
                 process.terminate()
         except Exception:
             try:
@@ -1052,148 +1109,10 @@ init 999 python:
                 pass
 
 
-    def universal_tts_request_is_active(request_id):
-        state = _universal_tts_state
-
-        if state.condition is not None:
-            with state.condition:
-                return request_id == state.active_id
-
-        return request_id == state.active_id
-
-
-    def universal_tts_set_current_process(request_id, process, request_file):
-        state = _universal_tts_state
-
-        if state.condition is not None:
-            with state.condition:
-                if request_id != state.active_id:
-                    return False
-
-                state.process = process
-                state.request_file = request_file
-                return True
-
-        if request_id != state.active_id:
-            return False
-
-        state.process = process
-        state.request_file = request_file
-        return True
-
-
-    def universal_tts_clear_current_process(request_id, process):
-        state = _universal_tts_state
-
-        if state.condition is not None:
-            with state.condition:
-                if request_id == state.active_id and state.process is process:
-                    state.process = None
-                    state.request_file = None
-            return
-
-        if request_id == state.active_id and state.process is process:
-            state.process = None
-            state.request_file = None
-
-
-    def universal_tts_take_current_process():
-        state = _universal_tts_state
-
-        if state.condition is not None:
-            with state.condition:
-                process = state.process
-                request_file = state.request_file
-                state.process = None
-                state.request_file = None
-                return process, request_file
-
-        process = state.process
-        request_file = state.request_file
-        state.process = None
-        state.request_file = None
-        return process, request_file
-
-
-    def universal_tts_start_pipeline(request_file, url):
-        curl_command = universal_tts_curl_command(request_file, url)
-        ffplay_command = universal_tts_ffplay_command()
-        devnull = open(os.devnull, "wb")
-        curl_errors = tempfile.TemporaryFile(mode="w+b")
-        player_errors = tempfile.TemporaryFile(mode="w+b")
-        headers = tempfile.NamedTemporaryFile(prefix="renpy_universal_tts_headers_", delete=False)
-        headers_path = headers.name
-        headers.close()
-        curl_command.extend(["--dump-header", headers_path])
-        curl_process = None
-
-        kwargs = {
-            "bufsize": 0,
-        }
-        kwargs.update(universal_tts_subprocess_kwargs())
-
-        try:
-            curl_process = subprocess.Popen(
-                curl_command,
-                stdin=devnull,
-                stdout=subprocess.PIPE,
-                stderr=curl_errors,
-                **kwargs
-            )
-            ffplay_process = subprocess.Popen(
-                ffplay_command,
-                stdin=curl_process.stdout,
-                stdout=devnull,
-                stderr=player_errors,
-                **kwargs
-            )
-            universal_tts_close_quietly(curl_process.stdout)
-            ffplay_process._universal_tts_curl_process = curl_process
-            ffplay_process._universal_tts_devnull = devnull
-            ffplay_process._universal_tts_curl_errors = curl_errors
-            ffplay_process._universal_tts_player_errors = player_errors
-            ffplay_process._universal_tts_headers_path = headers_path
-            universal_tts_debug("UNIVERSAL TTS: pipe started | curl=%r | ffplay=%r" % (
-                curl_command,
-                ffplay_command,
-            ))
-            return ffplay_process
-        except Exception as e:
-            universal_tts_debug("UNIVERSAL TTS ERROR: failed to start pipe | curl=%r | ffplay=%r | error=%r" % (
-                curl_command,
-                ffplay_command,
-                e,
-            ))
-
-            if curl_process is not None:
-                universal_tts_terminate_process(curl_process)
-                universal_tts_reap_process(curl_process)
-
-            universal_tts_close_quietly(devnull)
-            universal_tts_close_quietly(curl_errors)
-            universal_tts_close_quietly(player_errors)
-            universal_tts_delete_request_file(headers_path)
-            raise
-
-
-    def universal_tts_pipeline_status(process):
-        path = getattr(process, "_universal_tts_headers_path", None)
-        try:
-            handle = open(path, "rb")
-            try:
-                headers = handle.read().decode("latin-1")
-            finally:
-                handle.close()
-            statuses = re.findall(r"(?m)^HTTP/\S+\s+(\d+)", headers)
-            return int(statuses[-1]) if statuses else None
-        except Exception:
-            return None
-
-
-    def universal_tts_reap_process(process):
+    def universal_tts_reap_child(process):
         if process is None:
             return
-        deadline = time.time() + 0.5
+        deadline = time.time() + 0.25
         while process.poll() is None and time.time() < deadline:
             time.sleep(0.01)
         if process.poll() is None:
@@ -1201,176 +1120,336 @@ init 999 python:
                 process.kill()
             except Exception:
                 pass
-            deadline = time.time() + 0.5
+            deadline = time.time() + 0.25
             while process.poll() is None and time.time() < deadline:
                 time.sleep(0.01)
 
 
-    def universal_tts_report_pipeline(process):
-        curl_process = getattr(process, "_universal_tts_curl_process", None)
-        curl_code = curl_process.poll() if curl_process is not None else None
-        player_code = process.poll()
-        status = universal_tts_pipeline_status(process)
-        failed = curl_code not in (None, 0) or player_code not in (None, 0) or (status is not None and not 200 <= status < 300)
-        for name in ("curl_errors", "player_errors"):
-            handle = getattr(process, "_universal_tts_" + name, None)
+    class UniversalTTSPipeline(object):
+        def __init__(self):
+            self.curl = None
+            self.player = None
+            self.devnull = None
+            self.curl_errors = None
+            self.player_errors = None
+            self.headers = None
+
+        def start_curl(self, request_file, url):
+            self.devnull = open(os.devnull, "wb")
+            self.curl_errors = tempfile.TemporaryFile(mode="w+b")
+            headers = tempfile.NamedTemporaryFile(prefix="renpy_universal_tts_headers_", delete=False)
+            self.headers = headers.name
+            headers.close()
+            command = universal_tts_curl_command(request_file, url)
+            command.extend(["--dump-header", self.headers])
+            kwargs = universal_tts_subprocess_kwargs()
+            self.curl = subprocess.Popen(command, stdin=self.devnull, stdout=subprocess.PIPE,
+                                         stderr=self.curl_errors, bufsize=0, **kwargs)
+
+        def start_player(self):
+            self.player_errors = tempfile.TemporaryFile(mode="w+b")
+            kwargs = universal_tts_subprocess_kwargs()
+            self.player = subprocess.Popen(universal_tts_ffplay_command(), stdin=self.curl.stdout,
+                                           stdout=self.devnull, stderr=self.player_errors, bufsize=0, **kwargs)
+            universal_tts_close_quietly(self.curl.stdout)
+
+        def response(self):
             try:
-                handle.seek(0)
-                message = handle.read(8192).decode("utf-8", "replace").strip()
-                if message:
-                    universal_tts_debug("UNIVERSAL TTS %s: %s | %s" % ("ERROR" if failed else "INFO", name, message))
-            except Exception:
-                pass
-        universal_tts_debug("UNIVERSAL TTS: pipe result | HTTP=%r | curl=%r | ffplay=%r" % (status, curl_code, player_code))
-        if failed:
-            hints = {404: "Check the endpoint and voice ID.", 409: "The TTS server is still busy with the previous line.", 422: "The server rejected the voice or request settings.", 429: "The server is rate limited.", 503: "The TTS model is not ready; check server logs and free VRAM."}
-            universal_tts_debug("UNIVERSAL TTS ERROR: %s" % hints.get(status, "Check the server and tool errors above."))
-        return status, failed
+                with open(self.headers, "rb") as handle:
+                    text = handle.read().decode("latin-1")
+            except (IOError, TypeError):
+                return None, {}
+            status, metadata = None, {}
+            # Only act on a complete block; there may be interim and redirect headers.
+            for block in re.split(r"\r?\n\r?\n", text)[:-1]:
+                lines = block.splitlines()
+                match = re.match(r"^HTTP/\S+\s+(\d{3})(?:\s|$)", lines[0]) if lines else None
+                if match is None:
+                    continue
+                status, metadata = int(match.group(1)), {}
+                for line in lines[1:]:
+                    if ":" in line:
+                        key, value = line.split(":", 1)
+                        metadata[key.lower()] = value.strip()
+            return status, metadata
+
+        def stop(self):
+            universal_tts_terminate_child(self.player)
+            universal_tts_terminate_child(self.curl)
+
+        def close(self):
+            self.stop()
+            universal_tts_reap_child(self.player)
+            universal_tts_reap_child(self.curl)
+            universal_tts_close_quietly(getattr(self.curl, "stdout", None))
+            universal_tts_close_quietly(self.devnull)
+            universal_tts_close_quietly(self.curl_errors)
+            universal_tts_close_quietly(self.player_errors)
+            universal_tts_delete_request_file(self.headers)
+
+        def report(self, status):
+            curl_code = self.curl.poll() if self.curl is not None else None
+            player_code = self.player.poll() if self.player is not None else None
+            player_error = False
+            for name in ("curl_errors", "player_errors"):
+                handle = getattr(self, name)
+                if handle is None:
+                    continue
+                try:
+                    handle.seek(0)
+                    error = handle.read(8192).decode("utf-8", "replace").strip()
+                    if error:
+                        player_error = player_error or name == "player_errors"
+                        # Tool output may echo dialogue, endpoint credentials, or payloads.
+                        universal_tts_debug("UNIVERSAL TTS: %s | %s" % (
+                            name, error if UNIVERSAL_TTS_CONFIG.get("log_dialogue") is True else "<details redacted>"))
+                except IOError:
+                    pass
+            universal_tts_debug("UNIVERSAL TTS: pipe result | HTTP=%r | curl=%r | ffplay=%r" % (
+                status, curl_code, player_code))
+            # FFplay can return 0 after a demux/decoder error; stderr is diagnostic,
+            # not proof that no audio played.
+            error_level = universal_tts_tools().get("ffplay_loglevel", "error")
+            player_error = player_error and error_level in ("error", "fatal", "panic")
+            return curl_code != 0 or player_code != 0 or player_error
 
 
-    def universal_tts_close_process_handles(process):
-        if process is None:
-            return
+    def universal_tts_nonaudio_content_type(content_type):
+        media = content_type.partition(";")[0].strip().lower()
+        return (media.startswith("text/") or media.endswith("/json") or media.endswith("+json")
+                or media.endswith("/xml") or media.endswith("+xml")) and not media.startswith("audio/")
 
-        curl_process = getattr(process, "_universal_tts_curl_process", None)
 
-        if curl_process is not None:
-            if curl_process.poll() is None:
-                universal_tts_terminate_process(curl_process)
-            universal_tts_reap_process(curl_process)
+    def universal_tts_request_is_active(state, request_id):
+        with state.condition:
+            return not state.shutdown and request_id == state.active_id
 
-        universal_tts_reap_process(process)
 
+    def universal_tts_stream_to_ffplay(state, text, speaker, request_id):
+        """Return (failure hint, safe_to_fallback) or None for cancellation."""
+        request_file = None
+        pipeline = None
+        status = None
+        phase = "build request"
         try:
-            stdin = getattr(process, "stdin", None)
-            stdout = getattr(process, "stdout", None)
-            stderr = getattr(process, "stderr", None)
-            universal_tts_close_quietly(stdin)
-            universal_tts_close_quietly(stdout)
-            universal_tts_close_quietly(stderr)
+            request_file, url, _ = universal_tts_write_request_file(text, speaker)
+            retry_deadline = time.time() + universal_tts_section("network").get("busy_retry_seconds", 3)
+            while universal_tts_request_is_active(state, request_id):
+                pipeline = UniversalTTSPipeline()
+                with state.condition:
+                    if state.shutdown or request_id != state.active_id:
+                        return None
+                    state.process = pipeline
+                phase = "start curl"
+                pipeline.start_curl(request_file, url)
+                phase = "await HTTP response"
+                while universal_tts_request_is_active(state, request_id):
+                    status, headers = pipeline.response()
+                    if status is not None and status >= 200 and not 300 <= status < 400:
+                        break
+                    if pipeline.curl.poll() is not None:
+                        # Curl may complete between reading the header and checking its exit.
+                        status, headers = pipeline.response()
+                        break
+                    time.sleep(0.01)
+                if not universal_tts_request_is_active(state, request_id):
+                    return None
+                if status is None:
+                    pipeline.report(status)
+                    return ("The TTS server did not respond.", True)
+                if status == 409 and time.time() < retry_deadline:
+                    pipeline.close()
+                    pipeline = None
+                    pause_until = min(time.time() + 0.25, retry_deadline)
+                    while time.time() < pause_until and universal_tts_request_is_active(state, request_id):
+                        time.sleep(0.02)
+                    continue
+                if not 200 <= status < 300:
+                    pipeline.report(status)
+                    hints = {
+                        404: "The TTS server could not find the endpoint or voice.",
+                        409: "The TTS server is busy.",
+                        422: "The TTS server rejected the voice or request settings.",
+                        429: "The TTS server is rate limiting requests.",
+                        503: "The TTS server is not ready.",
+                    }
+                    return (hints.get(status, "The TTS server returned HTTP %s." % status), True)
+                if (status in (204, 205) or headers.get("content-length") == "0"
+                        or universal_tts_nonaudio_content_type(headers.get("content-type", ""))):
+                    pipeline.report(status)
+                    return ("The TTS server did not return usable audio.", True)
+
+                phase = "start ffplay"
+                if not universal_tts_request_is_active(state, request_id):
+                    return None
+                pipeline.start_player()
+                phase = "play audio"
+                universal_tts_debug("UNIVERSAL TTS: pipe started | request=%r | HTTP=%r" % (request_id, status))
+                while pipeline.player.poll() is None and universal_tts_request_is_active(state, request_id):
+                    time.sleep(0.02)
+                if not universal_tts_request_is_active(state, request_id):
+                    return None
+                exit_deadline = time.time() + 0.5
+                while pipeline.curl.poll() is None and time.time() < exit_deadline and universal_tts_request_is_active(state, request_id):
+                    time.sleep(0.01)
+                if not universal_tts_request_is_active(state, request_id):
+                    return None
+                if pipeline.report(status):
+                    return ("The TTS audio stream could not finish.", False)
+                return (None, False)
+            return None
+        except Exception as error:
+            universal_tts_debug("UNIVERSAL TTS ERROR: failure during %s | %s" % (
+                phase, repr(error) if UNIVERSAL_TTS_CONFIG.get("log_dialogue") is True else type(error).__name__))
+            hints = {"build request": "The TTS request could not be prepared.",
+                     "start curl": "Could not start curl. Check that it is installed.",
+                     "start ffplay": "Could not start ffplay. Check that it is installed."}
+            return (hints.get(phase, "The TTS playback pipeline failed."), pipeline is None or pipeline.player is None)
+        finally:
+            with state.condition:
+                if state.process is pipeline:
+                    state.process = None
+            if pipeline is not None:
+                pipeline.close()
+            universal_tts_delete_request_file(request_file)
+
+
+    def universal_tts_call_native(state, text):
+        callback = state.original_tts
+        if not callable(callback) or state.calling_native:
+            return False
+        state.calling_native = True
+        try:
+            callback(text)
+            return True
+        except Exception:
+            universal_tts_debug("UNIVERSAL TTS: native self-voicing callback failed")
+            return False
+        finally:
+            state.calling_native = False
+
+
+    def universal_tts_stop_native_fallback(state):
+        if state.native_fallback:
+            state.native_fallback = False
+            universal_tts_call_native(state, u"")
+
+
+    def universal_tts_notify_outage(hint, using_native):
+        message = hint + (" Falling back to built-in speech." if using_native else "")
+        try:
+            # Unlike renpy.notify, this notice does not add another utterance.
+            renpy.show_screen("universal_tts_outage_notice", message=message)
+            renpy.restart_interaction()
         except Exception:
             pass
 
-        devnull = getattr(process, "_universal_tts_devnull", None)
-        universal_tts_close_quietly(devnull)
-        for name in ("curl_errors", "player_errors"):
-            universal_tts_close_quietly(getattr(process, "_universal_tts_" + name, None))
-        universal_tts_delete_request_file(getattr(process, "_universal_tts_headers_path", None))
 
-
-    def universal_tts_stream_to_ffplay(text, speaker, request_id):
-        request_file = None
-        process = None
-
-        audio = universal_tts_audio()
-        renpy.log("UNIVERSAL TTS: stream start | request=%r | speaker=%r | text=%r" % (
-            request_id,
-            speaker,
-            text,
-        ))
-        renpy.log("UNIVERSAL TTS: playback format | raw_pcm=%r | sample_format=%r | sample_rate=%r | channel_layout=%r" % (
-            universal_tts_raw_pcm_enabled(),
-            audio.get("sample_format", None),
-            audio.get("sample_rate", None),
-            audio.get("channel_layout", None),
-        ))
-
-        try:
-            if not universal_tts_request_is_active(request_id):
+    def universal_tts_deliver_result(state):
+        if state is not _universal_tts_state:
+            return
+        with state.condition:
+            result = state.result
+            state.result = None
+            if result is None or state.shutdown or result[0] != state.active_id:
                 return
-            request_file, url, descriptor = universal_tts_write_request_file(text, speaker)
-            renpy.log("UNIVERSAL TTS: request built | type=%r | %s" % (
-                universal_tts_request_type(),
-                descriptor,
-            ))
-            retry_deadline = time.time() + universal_tts_section("network").get("busy_retry_seconds", 3)
-            while universal_tts_request_is_active(request_id):
-                process = universal_tts_start_pipeline(request_file, url)
-                if not universal_tts_set_current_process(request_id, process, request_file):
-                    renpy.log("UNIVERSAL TTS: stale pipe ignored before playback | request=%r" % request_id)
-                    return
+        if not universal_tts_speech_mode_active():
+            return
 
-                while process.poll() is None and universal_tts_request_is_active(request_id):
-                    time.sleep(0.02)
+        _, native_text, hint, safe_to_fallback = result
+        if hint is None:
+            if state.outage:
+                try:
+                    renpy.hide_screen("universal_tts_outage_notice")
+                    renpy.restart_interaction()
+                except Exception:
+                    pass
+            state.outage = False
+            state.outage_spoken = False
+            return
 
-                if not universal_tts_request_is_active(request_id):
-                    renpy.log("UNIVERSAL TTS: pipe canceled | request=%r" % request_id)
-                    return
+        universal_tts_debug("UNIVERSAL TTS ERROR: " + hint)
+        first_failure = not state.outage
+        state.outage = True
+        if safe_to_fallback:
+            native_line = native_text
+            if not state.outage_spoken:
+                # Prefix the once-per-outage hint and keep the original
+                # dialogue in the same native utterance, not a second call.
+                native_line = hint + u" Using built-in speech. " + native_text
+            state.native_fallback = universal_tts_call_native(state, native_line)
+            state.outage_spoken = state.outage_spoken or state.native_fallback
+        if first_failure:
+            universal_tts_notify_outage(hint, state.native_fallback)
 
-                curl_process = process._universal_tts_curl_process
-                exit_deadline = time.time() + 0.5
-                while curl_process.poll() is None and time.time() < exit_deadline and universal_tts_request_is_active(request_id):
-                    time.sleep(0.01)
-                if not universal_tts_request_is_active(request_id):
-                    return
-                if curl_process.poll() is None:
-                    universal_tts_terminate_process(curl_process)
 
-                status, failed = universal_tts_report_pipeline(process)
-                universal_tts_clear_current_process(request_id, process)
-                universal_tts_close_process_handles(process)
-                process = None
-                if status == 409 and time.time() < retry_deadline:
-                    renpy.log("UNIVERSAL TTS: busy retry | request=%r" % request_id)
-                    pause_until = min(time.time() + 0.25, retry_deadline)
-                    while time.time() < pause_until and universal_tts_request_is_active(request_id):
-                        time.sleep(0.02)
-                    continue
-                if failed:
-                    raise RuntimeError("TTS pipe failed (HTTP %r); see renpy_universal_tts_debug.log" % status)
-                renpy.log("UNIVERSAL TTS: pipe finished")
+    def universal_tts_publish_result(state, request_id, native_text, result):
+        if result is None:
+            return
+        with state.condition:
+            if state.shutdown or request_id != state.active_id:
                 return
-        finally:
-            universal_tts_clear_current_process(request_id, process)
-
-            if process is not None:
-                universal_tts_terminate_process(process)
-
-            universal_tts_close_process_handles(process)
-            universal_tts_delete_request_file(request_file)
+            state.result = (request_id, native_text, result[0], result[1])
+        invoke = getattr(renpy, "invoke_in_main_thread", None)
+        if invoke is not None:
+            try:
+                invoke(universal_tts_deliver_result, state)
+            except Exception:
+                pass
+        # Older engines can drain the same result from the interaction watcher.
 
 
     def universal_tts_cancel_and_stop(reason, reset_speaker=False):
         state = _universal_tts_state
-
+        process = None
         if state.condition is not None:
             with state.condition:
                 state.request_id += 1
                 state.active_id = state.request_id
                 state.pending = None
-                process, request_file = universal_tts_take_current_process()
+                state.result = None
+                process = state.process
+                state.process = None
                 state.condition.notify()
-        else:
-            process, request_file = universal_tts_take_current_process()
-
         if reset_speaker:
             state.last_spoken_speaker = None
             state.pending_speaker = None
-
-        universal_tts_terminate_process(process)
+        if process is not None:
+            process.stop()
+        universal_tts_stop_native_fallback(state)
         renpy.log("UNIVERSAL TTS: stopped playback | %s" % reason)
 
 
+    def universal_tts_shutdown():
+        state = _universal_tts_state
+        if state.condition is None:
+            return
+        with state.condition:
+            if state.shutdown:
+                return
+            state.shutdown = True
+            started = state.worker_started
+        universal_tts_cancel_and_stop("game quit or script reload", reset_speaker=True)
+        if started:
+            state.worker_stopped.wait(1.0)
+
+
     def universal_tts_worker_loop(state):
-        renpy.log("UNIVERSAL TTS: worker started")
-
-        while True:
+        try:
+            while True:
+                with state.condition:
+                    while state.pending is None and not state.shutdown:
+                        state.condition.wait()
+                    if state.shutdown:
+                        return
+                    request_id, text, speaker, native_text = state.pending
+                    state.pending = None
+                result = universal_tts_stream_to_ffplay(state, text, speaker, request_id)
+                universal_tts_publish_result(state, request_id, native_text, result)
+        finally:
             with state.condition:
-                while state.pending is None:
-                    state.condition.wait()
-
-                request_id, text, speaker = state.pending
-                state.pending = None
-
-            try:
-                universal_tts_stream_to_ffplay(text, speaker, request_id)
-            except Exception as e:
-                universal_tts_debug("UNIVERSAL TTS ERROR: generation failed | request=%r | speaker=%r | text=%r | %r" % (
-                    request_id,
-                    speaker,
-                    text,
-                    e,
-                ))
+                state.worker_started = False
+            state.worker_stopped.set()
 
 
     def universal_tts_ensure_worker():
@@ -1387,7 +1466,10 @@ init 999 python:
         should_start = False
 
         with state.condition:
+            if state.shutdown:
+                return False
             if not state.worker_started:
+                state.worker_stopped.clear()
                 state.worker_started = True
                 should_start = True
 
@@ -1397,70 +1479,82 @@ init 999 python:
             except Exception as e:
                 with state.condition:
                     state.worker_started = False
-                renpy.log("UNIVERSAL TTS: worker start failed: %r" % e)
+                    state.worker_stopped.set()
+                renpy.log("UNIVERSAL TTS: worker start failed: %s" % type(e).__name__)
                 return False
 
         return True
 
 
-    def universal_tts_queue_text(text, speaker):
+    def universal_tts_queue_text(text, speaker, native_text):
         state = _universal_tts_state
-
-        if not universal_tts_ensure_worker():
+        if state.condition is None:
+            first_failure = not state.outage
+            state.outage = True
+            line = native_text if state.outage_spoken else u"The TTS worker is unavailable. Using built-in speech. " + native_text
+            state.native_fallback = universal_tts_call_native(state, line)
+            state.outage_spoken = state.outage_spoken or state.native_fallback
+            if first_failure:
+                universal_tts_notify_outage("The TTS worker is unavailable.", state.native_fallback)
             return
+        universal_tts_stop_native_fallback(state)
 
         with state.condition:
             state.request_id += 1
             request_id = state.request_id
             state.active_id = request_id
-            # Detach the old pipe before waking the worker so cancellation cannot stop the new one.
-            process, request_file = universal_tts_take_current_process()
-            state.pending = (request_id, text, speaker)
+            process = state.process
+            state.process = None
+            state.pending = None
+            state.result = None
+        if process is not None:
+            process.stop()
+        if not universal_tts_ensure_worker():
+            universal_tts_publish_result(state, request_id, native_text, ("The TTS worker is unavailable.", True))
+            return
+        with state.condition:
+            if state.shutdown or request_id != state.active_id:
+                return
+            state.pending = (request_id, text, speaker, native_text)
             state.condition.notify()
-
-        universal_tts_terminate_process(process)
-
-        universal_tts_debug("UNIVERSAL TTS: queued | request=%r | speaker=%r | text=%r" % (
-            request_id,
-            speaker,
-            text,
-        ))
+        universal_tts_debug("UNIVERSAL TTS: queued | request=%r | text=%s" % (
+            request_id, universal_tts_log_text(text)))
 
 
     def universal_tts_function(text):
-        universal_tts_debug("UNIVERSAL TTS: tts_function called | mode=%r | text=%r" % (
-            universal_tts_self_voicing_mode(),
-            text,
-        ))
-
-        if not universal_tts_enabled():
-            universal_tts_debug("UNIVERSAL TTS: ignored because config is disabled or missing | error=%r" % UNIVERSAL_TTS_CONFIG_ERROR)
+        state = _universal_tts_state
+        if state.calling_native:
             return
-
+        if not universal_tts_enabled():
+            universal_tts_call_native(state, text)
+            return
+        if not universal_tts_speech_mode_active():
+            if state.last_speech_mode:
+                universal_tts_cancel_and_stop("self-voicing is not in speech mode", reset_speaker=True)
+                state.last_speech_mode = False
+            universal_tts_call_native(state, text)
+            return
+        state.last_speech_mode = True
         if text is None:
             universal_tts_cancel_and_stop("empty TTS request")
             return
 
-        if not universal_tts_speech_mode_active():
-            universal_tts_cancel_and_stop("self-voicing is not in speech mode", reset_speaker=True)
-            return
-
         clean = universal_tts_clean_text(text)
-
         if not clean:
             universal_tts_cancel_and_stop("blank TTS request")
             return
-
         speech_text, speaker = universal_tts_prepare_text_and_speaker(clean)
-
         if not speech_text:
-            renpy.log("UNIVERSAL TTS: speaker name skipped | speaker=%r | source=%r" % (
-                speaker,
-                clean,
-            ))
+            universal_tts_cancel_and_stop("waiting for dialogue after a speaker name")
             return
+        universal_tts_queue_text(speech_text, speaker, universal_tts_to_text(text))
 
-        universal_tts_queue_text(speech_text, speaker)
+
+    def universal_tts_install_hook():
+        callback = getattr(config, "tts_function", None)
+        if callback is not universal_tts_function:
+            _universal_tts_state.original_tts = callback
+            config.tts_function = universal_tts_function
 
 
     def universal_tts_watch_self_voicing(*args, **kwargs):
@@ -1479,7 +1573,7 @@ init 999 python:
 
         if getattr(config, "tts_function", None) is not universal_tts_function:
             universal_tts_debug("UNIVERSAL TTS: config.tts_function was changed at runtime, patching it again | current=%r" % getattr(config, "tts_function", None))
-            config.tts_function = universal_tts_function
+            universal_tts_install_hook()
 
         if state.last_self_voicing_mode != raw_mode or state.last_speech_mode != active:
             universal_tts_debug("UNIVERSAL TTS: self-voicing state | mode=%r | active=%r | tts_function=%r" % (
@@ -1493,6 +1587,8 @@ init 999 python:
 
         state.last_self_voicing_mode = raw_mode
         state.last_speech_mode = active
+        if state.condition is not None:
+            universal_tts_deliver_result(state)
 
 
     try:
@@ -1507,8 +1603,27 @@ init 999 python:
     except Exception as e:
         renpy.log("UNIVERSAL TTS: periodic watcher registration failed: %r" % e)
 
+    def universal_tts_register_shutdown():
+        if hasattr(config, "quit_callbacks"):
+            if universal_tts_shutdown not in config.quit_callbacks:
+                config.quit_callbacks.append(universal_tts_shutdown)
+            return
+        # Older engines have no quit hook. Register once per interpreter for
+        # normal exit only; a developer script reload need not exit Python.
+        import atexit
+        slot_key = "_renpy_universal_tts_exit_handler"
+        slot = renpy.session.get(slot_key)
+        if slot is None:
+            slot = [universal_tts_shutdown]
+            renpy.session[slot_key] = slot
+            atexit.register(lambda: slot[0]())
+        else:
+            slot[0] = universal_tts_shutdown
+
+    universal_tts_register_shutdown()
+
     if universal_tts_enabled():
-        config.tts_function = universal_tts_function
+        universal_tts_install_hook()
         universal_tts_debug("UNIVERSAL TTS: config.tts_function patched | engine=%r | request_type=%r" % (
             universal_tts_engine(),
             universal_tts_request_type(),
@@ -1520,7 +1635,20 @@ init 999 python:
 init 2000 python:
     try:
         if universal_tts_enabled():
-            config.tts_function = universal_tts_function
+            universal_tts_install_hook()
             universal_tts_debug("UNIVERSAL TTS: config.tts_function late patch | current=%r" % config.tts_function)
     except Exception as e:
         universal_tts_debug("UNIVERSAL TTS: config.tts_function late patch failed: %r" % e)
+
+
+screen universal_tts_outage_notice(message):
+    zorder 1500
+    modal False
+    timer 5.0 action Hide("universal_tts_outage_notice")
+    frame:
+        xalign 0.5
+        yalign 0.08
+        xmaximum 820
+        padding (16, 10)
+        text message:
+            alt ""

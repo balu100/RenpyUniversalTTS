@@ -1,0 +1,27 @@
+{
+  "enabled": true,
+  "engine": "chatterbox",
+  "speaker_name_mode": "on_speaker_change",
+  "request": {
+    "type": "chatterbox_tts"
+  },
+  "chatterbox": {
+    "url": "http://127.0.0.1:8004/tts",
+    "output_format": "wav",
+    "stream": true,
+    "chunk_size": 50,
+    "split_text": true,
+    "default_profile": {
+      "voice_mode": "predefined",
+      "predefined_voice_id": "Emily.wav"
+    },
+    "profiles": {
+      "Alice": {
+        "predefined_voice_id": "Alice.wav"
+      },
+      "Bob": {
+        "predefined_voice_id": "Michael.wav"
+      }
+    }
+  }
+}

@@ -33,6 +33,10 @@ with `tools` and `audio` blocks continue to work. Optional defaults are listed h
 Set `enabled: false` to leave original self-voicing in place.
 Speaker-name modes are `on_speaker_change`, `always`, and `never`.
 
+Set the optional top-level `"log_dialogue": true` only when debugging.
+By default (`false`), logs retain status information but omit spoken text and
+raw tool error output. Review and redact logs before sharing them if you opt in.
+
 Use the full endpoint URL, including `/v1/audio/speech` or native `/tts`.
 Use the voice IDs or reference filenames actually registered on that server.
 Unmatched speakers use `default_voice` (or Chatterbox's `default_profile`).
@@ -72,7 +76,9 @@ Omitting a profile's `voice` uses `default_voice`.
 
 `extra_body` is for backend-specific options. Set `input`, `voice`, `model`,
 and `response_format` using their dedicated fields; overriding those from
-`extra_body` is rejected. `instructions` and `cfg_scale` are Breeze server options,
+`extra_body` is rejected. If you override `stream` or `speed` in
+`extra_body`, use a boolean or a positive number (at least `0.01`), respectively.
+`instructions` and `cfg_scale` are Breeze server options,
 not universal OpenAI features. Only send options the selected server accepts.
 
 For Breeze voice design, set `default_voice: null` and supply meaningful
@@ -89,8 +95,8 @@ Use `request.type: chatterbox_tts` and a `chatterbox` block:
 
 ```json
 "chatterbox": {
-  "url": "http://127.0.0.1:8880/tts",
-  "output_format": "pcm",
+  "url": "http://127.0.0.1:8004/tts",
+  "output_format": "wav",
   "stream": true,
   "split_text": true,
   "chunk_size": 50,
@@ -182,8 +188,10 @@ Optional defaults (seconds):
 
 Connection and total-request timeouts prevent indefinite waits.
 `busy_retry_seconds` allows short retries after HTTP 409, while that line is
-still current. Set it to 0 to disable busy retries. Ordinary failures do not
-automatically replay a partially heard line.
+still current. Set it to 0 to disable busy retries. Other failures can fall
+back to built-in speech for the current line only when ffplay hasn't started.
+If playback may already have begun, that line is not replayed. Each new line
+tries the configured server again; no background health checks are sent.
 
 ## Validation and Updates
 

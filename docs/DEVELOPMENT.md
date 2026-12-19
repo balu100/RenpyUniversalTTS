@@ -31,8 +31,15 @@ runtime's validation rules; it cannot tell you that the server is ready, that
 a voice exists, or that your device played sound.
 
 [Compatibility](COMPATIBILITY.md) records earlier Ren'Py stub and synthetic
-HTTP checks. The public checkout does not include that test suite or the release
-packaging script; the shipped tools are the validator above and the probe below.
+HTTP checks. The checkout does not include the historical test suite or the
+release packaging script. Run the included offline regression tests with:
+
+```sh
+python -B -m unittest discover -s tests -v
+```
+
+These tests use generated responses or local test doubles, not a loaded TTS
+model or a Ren'Py game.
 
 ## Probe a Running Server
 
@@ -45,8 +52,13 @@ python tools/probe_server.py configs/breeze_design.json
 ```
 
 Each command sends one short sentence, does not play sound or edit the config,
-and reports response timing. First-byte delay is not audible onset or voice
-quality.
+and reports response timing. `--voice` applies only to OpenAI-compatible
+requests; for native Chatterbox, pick the profile with `--speaker` or edit the
+voice in a copy of the config.
+
+The probe rejects known text responses and estimates duration/RTF for 16-bit
+mono PCM. It does not decode audio or verify an unlabelled response. First-byte
+delay is not audible onset or voice quality.
 
 ## Manual Game Checks
 

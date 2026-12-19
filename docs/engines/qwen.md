@@ -8,28 +8,22 @@ which is a useful GPU starting point even when using this HTTP fork. Qwen's
 official SEED test-en WER is 1.32% for 12Hz 0.6B Base and 1.24% for 12Hz 1.7B
 Base. See [upstream hardware and quality references](../ENGINE_COMPARISON.md).
 
-## Start the Server
+## Prepare the Server and Register Voices
 
 ```sh
 git clone https://github.com/balu100/faster-qwen3-tts
 cd faster-qwen3-tts
-docker compose up
 ```
 
-For 0.6B, change `Qwen/Qwen3-TTS-12Hz-1.7B-Base` in the Dockerfile to
-`Qwen/Qwen3-TTS-12Hz-0.6B-Base`, then rebuild with `docker compose up --build`.
-The compatibility `model` field in the game config does not select those weights.
-[Selected server repository](https://github.com/balu100/faster-qwen3-tts).
-
-## Register Your Voices
-
-Put each reference recording in the server's `reference_audio/` directory and
-add its ID to the server's `voices.json`. Example entry:
+Before running Compose, create `reference_audio/` in this checkout, put your
+reference WAV files in it, and create a non-empty `voices.json` next to
+`docker-compose.yml`. Compose mounts the directory at `/reference_audio/`
+inside the container, so use an absolute container path in each entry:
 
 ```json
 {
   "example_narrator": {
-    "ref_audio": "reference_audio/example_narrator.wav",
+    "ref_audio": "/reference_audio/example_narrator.wav",
     "ref_text": "The exact words spoken in this reference recording.",
     "language": "English",
     "chunk_size": 8
@@ -37,9 +31,21 @@ add its ID to the server's `voices.json`. Example entry:
 }
 ```
 
-Use the transcript of your actual recording, not the literal example sentence.
-Restart the server after changing its voice registry. Server-side `chunk_size`
-is part of Qwen's registry; do not copy Chatterbox's chunk setting into it.
+Replace the example filename and transcript with those of your actual
+recording. Server-side `chunk_size` is part of Qwen's registry; do not copy
+Chatterbox's chunk setting into it.
+
+## Start the Server
+
+```sh
+docker compose up --build
+```
+
+For 0.6B, change `Qwen/Qwen3-TTS-12Hz-1.7B-Base` in the Dockerfile to
+`Qwen/Qwen3-TTS-12Hz-0.6B-Base` before building. The compatibility `model`
+field in the game config does not select those weights. Restart the server
+after changing its voice registry.
+[Selected server repository](https://github.com/balu100/faster-qwen3-tts).
 
 ## Select the Config
 
