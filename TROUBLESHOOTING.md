@@ -61,8 +61,11 @@ On Windows, if those commands work in a terminal but the game reports
 `WindowsError(2)` or that a tool was not found, check the exact paths with
 `where.exe curl.exe` and `where.exe ffplay.exe`. A game launched by an already
 running launcher can inherit an older PATH. Restart that launcher or start the
-game from a terminal with the updated PATH. If Explorer still sees the old PATH,
-sign out and back in. The log names the tool that could not start.
+game from a terminal with the updated PATH. If normal lookup fails, the mod also
+checks absolute drive paths in the current Windows user's saved PATH without
+changing it. The game log records the selected executable or names the tool that
+could not start. If you have multiple copies of ffplay, use an explicit path to
+choose one. Keep any FFmpeg DLLs shipped with that build alongside the executable.
 
 You can also put the executable paths explicitly in the game config, using
 your actual paths, including the `.exe` filenames:

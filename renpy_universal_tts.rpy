@@ -742,8 +742,49 @@ init 999 python:
         return merged
 
 
+    def universal_tts_saved_windows_user_path():
+        """Read only the saved PATH for this Windows account, not the process PATH."""
+        try:
+            import winreg as registry
+        except ImportError:
+            try:
+                import _winreg as registry
+            except ImportError:
+                return ()
+
+        try:
+            key = registry.OpenKey(registry.HKEY_CURRENT_USER, "Environment", 0, registry.KEY_QUERY_VALUE)
+            try:
+                value, kind = registry.QueryValueEx(key, "Path")
+            finally:
+                registry.CloseKey(key)
+            if kind not in (registry.REG_SZ, registry.REG_EXPAND_SZ) or not isinstance(value, string_types):
+                return ()
+            if not isinstance(value, text_type):
+                value = value.decode(sys.getfilesystemencoding() or "utf-8")
+            if kind == registry.REG_EXPAND_SZ:
+                value = registry.ExpandEnvironmentStrings(value)
+        except (EnvironmentError, ValueError, TypeError):
+            return ()
+
+        directories = []
+        for entry in value.split(";"):
+            directory = entry.strip()
+            if len(directory) >= 2 and directory[0] == directory[-1] == '"':
+                directory = directory[1:-1]
+            if len(directory) < 3 or '\x00' in directory or '"' in directory:
+                continue
+            # A rooted path without a drive is relative to the game's current
+            # drive. Do not probe relative, UNC or device paths from the registry.
+            if (directory[0] in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+                    and directory[1] == ":" and directory[2] in "\\/"
+                    and not (kind == registry.REG_EXPAND_SZ and re.search(r"%[^%]+%", directory))):
+                directories.append(directory)
+        return directories
+
+
     def universal_tts_possible_executable_paths(configured, fallback):
-        """Absolute candidates only. Don't leave final lookup to CreateProcess."""
+        """Yield each absolute executable candidate and its saved-PATH flag."""
         name = universal_tts_to_text(configured).strip() or fallback
         windows = os.name == "nt"
         if windows and len(name) >= 2 and name[0] == name[-1] == '"':
@@ -760,13 +801,18 @@ init 999 python:
         native_curl = (windows and fallback == "curl" and system_root
                        and os.path.isabs(system_root) and sys.maxsize <= 2147483647)
         candidates = []
+        seen = set()
 
         def add(directory, filename):
             # Reject empty/relative PATH entries rather than searching an arbitrary CWD.
-            if directory and os.path.isabs(directory):
+            if directory and os.path.isabs(directory) and (not windows or os.path.splitdrive(directory)[0]):
                 path = os.path.normpath(os.path.join(directory, filename))
-                if path not in candidates:
+                key = os.path.normcase(path)
+                if key not in seen:
+                    seen.add(key)
                     candidates.append(path)
+                    return path
+            return None
 
         if os.path.isabs(name) or os.path.dirname(name) or os.path.splitdrive(name)[0]:
             # Explicit paths never silently select an unrelated executable from PATH.
@@ -777,7 +823,9 @@ init 999 python:
                     add(os.path.join(system_root, "Sysnative"), "curl.exe")
             elif not os.path.splitdrive(name)[0] and not os.path.isabs(name):
                 add(config_dir, name)
-            return candidates
+            for path in candidates:
+                yield path, False
+            return
 
         add(config_dir, name)
         module_file = globals().get("__file__")
@@ -808,7 +856,15 @@ init 999 python:
             local_app_data = os.environ.get("LOCALAPPDATA")
             if local_app_data and os.path.isabs(local_app_data):
                 add(os.path.join(local_app_data, "Microsoft", "WinGet", "Links"), name)
-        return candidates
+        for path in candidates:
+            yield path, False
+        if windows:
+            # Launchers can keep a stale inherited PATH. Check the saved user
+            # value only if no normal candidate worked and no path was explicit.
+            for directory in universal_tts_saved_windows_user_path():
+                path = add(directory, name)
+                if path is not None:
+                    yield path, True
 
 
     def universal_tts_resolve_executable(configured, fallback):
@@ -825,10 +881,11 @@ init 999 python:
 
         if key == old_key and usable(old_path):
             return old_path
-        for path in universal_tts_possible_executable_paths(configured, fallback):
+        for path, saved_path in universal_tts_possible_executable_paths(configured, fallback):
             if usable(path):
                 cache[fallback] = (key, path)
-                universal_tts_debug("UNIVERSAL TTS: resolved %s executable: %r" % (fallback, path))
+                source = " (saved Windows user PATH)" if saved_path else ""
+                universal_tts_debug("UNIVERSAL TTS: resolved %s executable: %r%s" % (fallback, path, source))
                 return path
         if key != old_key or old_path is not None:
             universal_tts_debug("UNIVERSAL TTS: could not resolve %s executable %r; "
